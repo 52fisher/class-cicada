@@ -42,21 +42,21 @@
 
 <img src="screenshots/02-学生基础信息.png" width="49%" alt="学生基础信息"> <img src="screenshots/03-成绩图表分析.png" width="49%" alt="成绩图表分析">
 
-<img src="screenshots/04-社保卡管理.png" width="49%" alt="社保卡管理"> <img src="screenshots/01-首页.png" width="49%" alt="首页仪表盘">
+<img src="screenshots/04-社保卡管理.png" width="49%" alt="社保卡管理">
 
 手机端（390×844）：
 
-<img src="screenshots/05-手机端首页.png" width="32%" alt="手机端首页"> <img src="screenshots/06-手机端社保卡.png" width="32%" alt="手机端社保卡">
+<img src="screenshots/05-手机端首页.png" width="32%" alt="手机端首页"> <img src="screenshots/06-手机端困难认定.png" width="32%" alt="手机端困难认定">
 
 > 截图里的学生姓名、身份证号、卡号、电话全部是生成的虚构数据，不对应任何真实学生。
 
 ## 快速开始
 
-需要 Node.js 20 或更高版本。
+需要 Node.js 20 或更高版本，浏览器用 Chrome / Edge 100 以上（打印、导出 PDF 依赖它们的排版能力）。
 
 ```bash
 git clone <仓库地址>
-cd vue-editor
+cd vue-editor      # 换成实际目录名
 npm install
 npm run dev      # 打开 http://localhost:5173
 ```
@@ -155,6 +155,14 @@ npm run pack:android   # 安卓打包
 ## 版本
 
 当前 **v1.9.6**。完整更新记录见 `src/shared/utils/appVersion.ts` 里的 `CHANGELOG`。
+
+## 已知限制
+
+- **单班使用**：一份数据对应一个教学班，没有多班切换、多用户和权限体系。多人同时编辑同一份数据时，以最后写入为准。
+- **浏览器配额**：文字数据在 `localStorage`（通常 5–10 MB），照片和底图在 `IndexedDB`（配额大得多）。社保卡照片多时，建议统一压到 800px 档。
+- **打印依赖浏览器**：排版按毫米计算，但分页由浏览器决定；不同浏览器、不同缩放比例下可能需要微调纸边距。
+- **没有自动云备份**：需要异地容灾就自建同步服务，并定期导出 zip 存到别处。
+- **Windows 打包为主**：桌面端目前只配了 Windows 的 exe 打包（NSIS），macOS / Linux 需自行调整 electron-builder 配置。
 
 ## 许可证
 
