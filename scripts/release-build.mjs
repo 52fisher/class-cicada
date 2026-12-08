@@ -34,7 +34,7 @@ const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
 const version = pkg.version
 
 const APP_NAME = '班知了'
-const IMAGE_NAME = 'class-student-system:latest'
+const IMAGE_NAME = 'class-cicada:latest'
 
 const exePortable = `${APP_NAME}-${version}-便携版.exe`
 const exeInstaller = `${APP_NAME}-${version}-安装版.exe`

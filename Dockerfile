@@ -6,9 +6,9 @@
 # 任意浏览器访问同一地址，数据自动同步到服务器，跨设备/浏览器共享同一份数据。
 #
 # 构建镜像：
-#   docker build -t class-student-system:latest .
+#   docker build -t class-cicada:latest .
 # 运行（挂载持久卷，宿主 8080 → 容器 80）：
-#   docker run -d -p 8080:80 -v csms-data:/data --name csms class-student-system:latest
+#   docker run -d -p 8080:80 -v csms-data:/data --name csms class-cicada:latest
 #   （Windows 也可用绝对路径卷：-v D:\csms-data:/data）
 # 访问：http://<NAS地址>:8080
 # ============================================================

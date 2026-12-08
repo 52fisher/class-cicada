@@ -29,7 +29,7 @@
 ### 1. Windows 侧准备发布包
 
 ```powershell
-cd D:\web\vue-editor
+cd D:\web\class-cicada
 $pkg = "D:\csms-kylin"
 New-Item -ItemType Directory -Force $pkg | Out-Null
 Copy-Item server.mjs $pkg

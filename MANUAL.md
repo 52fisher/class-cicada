@@ -1,8 +1,10 @@
-# 班知了（vue-editor）
+# 班知了（ClassCicada）
 
 面向班主任的**学生信息一体化管理工具**，在浏览器本地运行，数据全部存储在浏览器 localStorage / IndexedDB 中，无需后端。
 
 > 班知了，一知就了。—— 原名「班级学生信息管理系统」，1.9.1 起统一使用「班知了」；数据目录与安卓包名未变，旧数据无缝沿用。
+>
+> 英文名 **ClassCicada**，仓库名与包名统一用 `class-cicada`。改名只涉及标识层：为兼容已安装版本，Electron 数据目录 `%APPDATA%\class-student-info-system`、安卓包名 `com.cmsms.classmanager`、localStorage 的 `csms_*` 键一律保持不变，升级不丢数据。
 
 
 
@@ -69,7 +71,7 @@ npm run verify:backup -- "<备份JSON路径>"   # 用真实存储代码验证 v3
 
 
 ```
-vue-editor/
+class-cicada/
 ├── index.html                     # 入口 HTML
 ├── vite.config.ts                 # 端口 5173，自动打开；base './'
 ├── tsconfig.json                  # strict，@/* 指向 src/*
@@ -629,9 +631,9 @@ vue-editor/
   * 纯静态部署 / 双击本地打开（file://）：自动识别为"本地模式"，同步调用全部 no-op，零影响；顶部栏显示"☁ 云端已同步 / ◌ 本地模式"徽标，点「服务器设置」可填 NAS 地址转为云端模式。
 * 构建与运行：
   ```
-  docker build -t class-student-system:latest .
+  docker build -t class-cicada:latest .
   # 运行（挂载命名卷，数据不随容器删除而丢失）：
-  docker run -d -p 8080:80 -v csms-data:/data --name csms class-student-system:latest
+  docker run -d -p 8080:80 -v csms-data:/data --name csms class-cicada:latest
   # 或指定本机目录：-v D:\csms-data:/data
   ```
   访问 `http://<NAS或主机IP>:8080`。NAS 上把镜像导入（`docker load -i 班知了-docker.tar`）后在 Container Manager / Docker 套件中创建容器，映射端口并挂载卷即可。

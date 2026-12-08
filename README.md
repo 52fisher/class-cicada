@@ -1,4 +1,4 @@
-# 班知了
+# 班知了 · ClassCicada
 
 **一个给班主任用的班级学生信息管理系统。** 学生名单、困难认定、成绩、社保卡、奖状、值日、考勤，都在一个页面里管完；数据默认只存在你自己的电脑上。
 
@@ -57,7 +57,7 @@
 
 ```bash
 git clone <仓库地址>
-cd vue-editor      # 换成实际目录名
+cd class-cicada
 npm install
 npm run dev      # 打开 http://localhost:5173
 ```
@@ -75,7 +75,7 @@ npm run build    # 产物在 dist/，纯静态，可直接丢到任意 Web 服�
 | 方式 | 适合场景 | 怎么做 |
 | --- | --- | --- |
 | 浏览器本地版 | 自己电脑上用，不折腾 | `npm run build`，把 `dist/` 交给 Nginx / IIS 之类的静态服务器；或 `npm run preview` 临时预览 |
-| 自托管同步版 | 办公室几台电脑、家用 NAS 共用一份数据 | `docker build -t banzhile .`，`docker run -d -p 8080:80 -v csms-data:/data banzhile`，浏览器访问 `http://<主机>:8080` |
+| 自托管同步版 | 办公室几台电脑、家用 NAS 共用一份数据 | `docker build -t class-cicada .`，`docker run -d -p 8080:80 -v csms-data:/data class-cicada`，浏览器访问 `http://<主机>:8080` |
 | 桌面版 exe | 不想装 Node，双击就用 | `npm run pack` 打出便携版与安装版（Electron + NSIS） |
 | 安卓 APK | 手机查名单、拍社保卡 | `npm run pack:android`（需要 JDK 21 + Android SDK） |
 
