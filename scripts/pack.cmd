@@ -20,6 +20,11 @@ rem ============================================================
 setlocal EnableExtensions
 cd /d "%~dp0.."
 
+rem Every step is teed to release\logs\<step>.log, so a failure can be traced
+rem afterwards instead of scrolling away in the console.
+set "LOGDIR=%CD%\release\logs"
+if not exist "%LOGDIR%" mkdir "%LOGDIR%" >nul 2>nul
+
 set "MODE=%~1"
 if "%MODE%"=="" set "MODE=desktop"
 if /i "%MODE%"=="desktop" goto :mode_desktop
@@ -84,8 +89,8 @@ exit /b 0
 :build_web
 echo.
 echo [pack.cmd] [1] web build (vue-tsc + vite) ...
-call npm run build
-if errorlevel 1 echo [pack.cmd] web build FAILED
+node "%~dp0pack-log.mjs" "%LOGDIR%\web.log" npm run build
+if errorlevel 1 echo [pack.cmd] web build FAILED, log: "%LOGDIR%\web.log"
 exit /b %ERRORLEVEL%
 
 :electron
@@ -104,9 +109,9 @@ set "DESKTOP_OUT=%CD%\build-out\desktop"
 if exist "%DESKTOP_OUT%" rd /s /q "%DESKTOP_OUT%" >nul 2>nul
 if exist "%DESKTOP_OUT%" set "DESKTOP_OUT=%CD%\build-out\desktop-%RANDOM%"
 if not exist "%DESKTOP_OUT%" mkdir "%DESKTOP_OUT%"
-call npx electron-builder --win --config.directories.output="%DESKTOP_OUT%"
+node "%~dp0pack-log.mjs" "%LOGDIR%\desktop.log" npx electron-builder --win --config.directories.output="%DESKTOP_OUT%"
 if errorlevel 1 (
-  echo [pack.cmd] desktop packaging FAILED
+  echo [pack.cmd] desktop packaging FAILED, log: "%LOGDIR%\desktop.log"
   exit /b 1
 )
 if not exist "%CD%\release" mkdir "%CD%\release"
@@ -124,13 +129,13 @@ exit /b 0
 :android
 echo.
 echo [pack.cmd] android packaging (cap sync + gradle assembleRelease) ...
-call npx cap sync android
+node "%~dp0pack-log.mjs" "%LOGDIR%\android.log" npx cap sync android
 if errorlevel 1 (
-  echo [pack.cmd] cap sync FAILED
+  echo [pack.cmd] cap sync FAILED, log: "%LOGDIR%\android.log"
   exit /b 1
 )
-call "%~dp0pack-android.cmd"
-if errorlevel 1 echo [pack.cmd] android packaging FAILED
+node "%~dp0pack-log.mjs" "%LOGDIR%\android.log" "%~dp0pack-android.cmd"
+if errorlevel 1 echo [pack.cmd] android packaging FAILED, log: "%LOGDIR%\android.log"
 exit /b %ERRORLEVEL%
 
 :kylin
@@ -138,8 +143,8 @@ echo.
 echo [pack.cmd] kylin bundle (linux offline zip) ...
 set "PSEXE=powershell"
 where pwsh >nul 2>nul && set "PSEXE=pwsh"
-"%PSEXE%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0pack-kylin.ps1"
-if errorlevel 1 echo [pack.cmd] kylin packaging FAILED
+node "%~dp0pack-log.mjs" "%LOGDIR%\kylin.log" "%PSEXE%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0pack-kylin.ps1"
+if errorlevel 1 echo [pack.cmd] kylin packaging FAILED, log: "%LOGDIR%\kylin.log"
 exit /b %ERRORLEVEL%
 
 :docker

@@ -61,9 +61,18 @@ function fail(msg) {
 }
 
 /* ---------------- 命令执行 ---------------- */
+// shell:true 时只传一条命令字符串：Node 24 起「shell + 参数数组」会触发
+// DEP0190（参数不转义、拼进命令行有注入风险），这里自己按需要加引号。
+function quoteArg(arg) {
+  const s = String(arg)
+  if (!/[\s"]/.test(s)) return s
+  if (s.includes('"')) throw new Error(`参数含双引号，无法安全拼进命令行：${s}`)
+  return `"${s}"`
+}
 function run(cmd, cmdArgs, opts = {}) {
   log(`$ ${cmd} ${cmdArgs.join(' ')}`)
-  const res = spawnSync(cmd, cmdArgs, {
+  const commandLine = [cmd, ...cmdArgs].map(quoteArg).join(' ')
+  const res = spawnSync(commandLine, {
     cwd: opts.cwd || root,
     stdio: 'inherit',
     shell: true,

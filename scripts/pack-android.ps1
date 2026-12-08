@@ -101,12 +101,24 @@ try {
   # 本机已解压 Gradle 时直接用（避免每次走 wrapper 下载 130MB 发行版）；
   # 换机器没有该目录则回退 gradlew（wrapper 已指向国内腾讯云镜像）
   $localGradle = if ($LocalGradle) { $LocalGradle } else { '' }
-  if (Test-Path -LiteralPath $localGradle) {
-    & $localGradle assembleRelease --no-daemon
-  } else {
-    & .\gradlew.bat assembleRelease --no-daemon
+  $gradleExe = if (Test-Path -LiteralPath $localGradle) { $localGradle } else { '.\gradlew.bat' }
+
+  # 项目目录改名/移动后，旧路径启动的 Gradle 进程可能还占着 ~/.gradle 缓存锁，
+  # 表现为构建几秒内失败（Timeout waiting to lock / 文件被另一进程占用）。
+  # 这种情况停掉残留守护进程后重试一次即可，不让用户手工清缓存。
+  $runGradle = {
+    $lines = & $gradleExe assembleRelease --no-daemon 2>&1 | Tee-Object -Variable gradleOut
+    return @{ Code = $LASTEXITCODE; Text = (($gradleOut | ForEach-Object { "$_" }) -join "`n") }
   }
-  if ($LASTEXITCODE -ne 0) { throw "gradle assembleRelease 失败（exit $LASTEXITCODE）" }
+
+  $result = & $runGradle
+  if ($result.Code -ne 0 -and $result.Text -match 'Timeout waiting to lock|could not be locked|in use by another Gradle instance|being used by another process') {
+    Write-Host '[android] Gradle 缓存被残留进程占用，停止旧守护进程后重试一次 ...'
+    & $gradleExe --stop 2>&1 | Out-Null
+    Start-Sleep -Seconds 2
+    $result = & $runGradle
+  }
+  if ($result.Code -ne 0) { throw "gradle assembleRelease 失败（exit $($result.Code)）" }
 } finally {
   Pop-Location
 }
