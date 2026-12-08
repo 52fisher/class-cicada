@@ -1,0 +1,14 @@
+{
+  "appId": "com.cmsms.classmanager",
+  "appName": "班知了",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": true,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": true,
+    "backgroundColor": "#0f172a"
+  }
+}

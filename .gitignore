@@ -1,0 +1,27 @@
+node_modules
+release
+dist
+test
+# Android / Capacitor（生成物与签名密钥不入库）
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+android/app/src/main/assets/public/
+android/app/csms-release.jks
+android/keystore.properties
+build-out/
+reference
+# 打包工具链（第三方二进制，体积大且许可不宜再分发；本机保留即可）
+build-tools/
+release-new/
+# 本机私有路径（JDK / SDK / Gradle 路径等）
+scripts/pack.local.ps1
+# 日志
+*.log
+*.log.err
+pack-kylin-test.log*
+# 界面截图（不随仓库发布）
+docs
+# 重建历史时保留的旧仓库备份
+.git-privacy-backup/

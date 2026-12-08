@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#4f6ef7">
+<meta name="description" content="班知了 · 班级学生信息管理系统：学生信息、成绩、考勤、卫生值日、困难认定一站管理。">
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<link rel="icon" type="image/png" sizes="256x256" href="/favicon.png">
+<title>班知了 · 班级信息管理</title>
+<style>
+  /* 启动页：应用挂载前先看到品牌与 slogan，避免白屏（main.ts 渲染完成后加 .hide 淡出） */
+  #splash {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    background: linear-gradient(135deg, #4f6ef7 0%, #3b5bdb 100%);
+    color: #fff;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    transition: opacity 0.32s ease;
+  }
+  #splash.hide { opacity: 0; pointer-events: none; }
+  #splash .splash-logo {
+    font-size: 40px;
+    font-weight: 800;
+    letter-spacing: 8px;
+    text-indent: 8px; /* 抵消末字多出的字距，视觉居中 */
+  }
+  #splash .splash-line {
+    width: 42px;
+    height: 2px;
+    background: rgba(255, 255, 255, 0.55);
+    border-radius: 2px;
+  }
+  #splash .splash-slogan {
+    font-size: 14px;
+    letter-spacing: 2px;
+    color: rgba(255, 255, 255, 0.9);
+  }
+  @media (max-width: 480px) {
+    #splash .splash-logo { font-size: 32px; letter-spacing: 6px; text-indent: 6px; }
+    #splash .splash-slogan { font-size: 12px; }
+  }
+</style>
+<script>
+  // 主题预加载：在应用渲染前设置 data-theme，避免暗色主题白屏闪烁（auto 跟随系统）
+  (function() {
+    try {
+      var m = localStorage.getItem('csms_theme_mode');
+      var dark = m === 'dark' || (m !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      if (dark) document.documentElement.setAttribute('data-theme', 'dark');
+    } catch (e) {}
+  })();
+  // 兜底：脚本异常导致应用没挂载时，启动页最多停留 8 秒，不会一直挡住页面
+  setTimeout(function() {
+    var el = document.getElementById('splash');
+    if (el) el.classList.add('hide');
+  }, 8000);
+</script>
+</head>
+<body>
+<div id="splash" aria-hidden="true">
+  <div class="splash-logo">班知了</div>
+  <div class="splash-line"></div>
+  <div class="splash-slogan">班知了，一知就了。</div>
+</div>
+<div id="app"></div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

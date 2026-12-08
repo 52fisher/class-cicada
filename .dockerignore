@@ -1,0 +1,36 @@
+# ---------- Docker 构建上下文 ----------
+# 上下文越小，buildx 送进 daemon 越快。之前这里漏了 build-out / android，
+# 每次构建要传 500MB+，传输中途被打断就报 "error from sender: context canceled"。
+# 现在只保留构建镜像真正需要的内容：src / public / scripts / 配置 / server.mjs
+# + reference 里的银行原始数据（构建期 gen-bank 用）。
+
+# 依赖与构建产物（镜像内重新安装、重新构建）
+node_modules
+dist
+release
+build-out
+build-tools
+electron
+out
+
+# 平台工程、文档与测试资料
+android
+docs
+test
+*.apk
+*.tar
+
+# 原始数据只保留银行网点数据，其余 CSV/GO 不进上下文
+reference/*
+!reference/bankBranches.txt
+
+# 版本控制与杂项
+.git
+.gitignore
+.gitattributes
+*.log
+*.md
+.tmp*
+tmp-*
+_tmp_*
+dev-*.log

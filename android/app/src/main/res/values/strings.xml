@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">班知了</string>
+    <string name="title_activity_main">班知了</string>
+    <string name="package_name">com.cmsms.classmanager</string>
+    <string name="custom_url_scheme">com.cmsms.classmanager</string>
+</resources>
