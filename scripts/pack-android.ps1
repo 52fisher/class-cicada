@@ -21,10 +21,34 @@ $LocalJavaHome = ''
 $LocalSdk = ''
 $LocalGradle = ''
 $localCfg = Join-Path $PSScriptRoot 'pack.local.ps1'
-if (Test-Path -LiteralPath $localCfg) { . $localCfg }
+if (Test-Path -LiteralPath $localCfg) {
+  # 不能直接 . $localCfg：Windows PowerShell 5.1 按本地代码页读无 BOM 的 UTF-8 文件，
+  # 中文注释的尾字节会把下一行“吃”进注释里（表现为某个变量莫名为空）。
+  # 这里显式按 UTF-8 读文本再执行，5.1 / 7 结果一致。
+  $cfgText = [System.IO.File]::ReadAllText($localCfg, [System.Text.Encoding]::UTF8)
+  $cfgBlock = [scriptblock]::Create($cfgText)
+  . $cfgBlock
+  Write-Host "[android] 已加载本机配置：pack.local.ps1（$($PSVersionTable.PSVersion)）"
+}
 
 if (-not $LocalGradle -and $env:GRADLE_HOME) {
   $LocalGradle = Join-Path $env:GRADLE_HOME 'bin\gradle.bat'
+}
+
+# 自动探测常见 JDK 安装位置：本机配置/环境变量都没给对时也能起来，
+# 不必因为一个路径写错就卡在“未找到 JDK”。
+function Get-JdkCandidates {
+  $list = New-Object System.Collections.Generic.List[string]
+  foreach ($root in @("$env:USERPROFILE\.jdks", 'C:\Program Files\Java', 'C:\Program Files\Eclipse Adoptium', 'C:\Program Files\Microsoft\jdk', 'C:\Program Files\Android\Android Studio\jbr')) {
+    if (-not $root) { continue }
+    if (Test-Path -LiteralPath (Join-Path $root 'bin\java.exe')) { $list.Add($root) | Out-Null }
+    if (Test-Path -LiteralPath $root) {
+      Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending |
+        ForEach-Object { $list.Add($_.FullName) | Out-Null }
+    }
+  }
+  return $list
 }
 
 # 环境变量可能带引号、尾部反斜杠，甚至指向已删除的旧目录；
@@ -60,11 +84,8 @@ if (Test-Path -LiteralPath $propsPath) {
   }
 }
 
-$javaHome = Resolve-ToolPath -Label 'JDK（bin\java.exe）' -Child 'bin\java.exe' -Candidates @(
-  $env:JAVA_HOME,
-  $LocalJavaHome,
-  'C:\Program Files\Java\jdk-21'
-)
+$jdkCandidates = @($env:JAVA_HOME, $LocalJavaHome) + @(Get-JdkCandidates) + @('C:\Program Files\Java\jdk-21')
+$javaHome = Resolve-ToolPath -Label 'JDK（bin\java.exe）' -Child 'bin\java.exe' -Candidates $jdkCandidates
 $sdkRoot = Resolve-ToolPath -Label 'Android SDK（platform-tools）' -Child 'platform-tools' -Candidates @(
   $env:ANDROID_HOME,
   $env:ANDROID_SDK_ROOT,
