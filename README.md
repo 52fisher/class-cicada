@@ -7,6 +7,7 @@
 ![Vite](https://img.shields.io/badge/Vite-5-646cff?logo=vite&logoColor=white)
 ![Electron](https://img.shields.io/badge/Electron-44-47848f?logo=electron&logoColor=white)
 ![Capacitor](https://img.shields.io/badge/Capacitor-7-119eff?logo=capacitor&logoColor=white)
+![License](https://img.shields.io/badge/license-MIT-blue)
 ![Platform](https://img.shields.io/badge/平台-Windows%20%7C%20Android%20%7C%20浏览器-lightgrey)
 
 ![首页](screenshots/01-首页.png)
@@ -166,4 +167,6 @@ npm run pack:android   # 安卓打包
 
 ## 许可证
 
-暂未添加 LICENSE 文件，默认保留所有权利。如果希望别人也能用、能改，建议在仓库根目录加一份 MIT 许可证；涉及学生信息的项目，也可以在许可证之外再加一段使用声明，明确禁止用于商业售卖学生数据。
+本项目基于 **MIT 许可证**开源，详见 [LICENSE](LICENSE)。你可以自由使用、修改、分发，包括商用，保留版权与许可声明即可。
+
+需要说明的是，MIT 授权的是**代码**，不构成对任何学生数据的授权：仓库里没有任何真实学生信息，把本系统用于实际班级时，数据的收集、存储、使用仍需遵守《个人信息保护法》和当地教育主管部门的规定。
