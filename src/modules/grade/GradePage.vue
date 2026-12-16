@@ -7,6 +7,11 @@ import { exportExamExcel, exportTemplate } from './utils/gradeExport'
 import { parseScoreWorkbook } from './utils/scoreImport'
 import { matchQuery } from '../../shared/utils/pinyinSearch'
 import ExamConfigDialog from './components/ExamConfigDialog.vue'
+import FrozenTh from '../../shared/components/common/FrozenTh.vue'
+import ColumnFilter from '../../shared/components/common/ColumnFilter.vue'
+import { useFrozenColumns } from '../../shared/composables/useFrozenColumns'
+import { useTableSort } from '../../shared/composables/useTableSort'
+import { useColumnFilters } from '../../shared/composables/useColumnFilters'
 import type { Exam, ScoreRecord } from '../../shared/types/common'
 import type { Student } from '../../shared/types/student'
 
@@ -79,34 +84,102 @@ function onDeleteExam(ex: Exam) {
 }
 
 // ===== 成绩录入 =====
-const editingScores = ref<Record<string, string>>({}) // 临时编辑缓存 key: recordIndex_subject
+/** 表格冻结列：默认冻结「序号 + 姓名」两列，点表头 📌 可调整（与学生基础信息页同一套逻辑） */
+const headRow = ref<HTMLElement | null>(null)
+const fc = useFrozenColumns({ storageKey: 'fc_grade_scores', defaultCols: 2 })
+fc.bind(headRow)
 
-const scoreTableData = computed(function() {
-  const ex = store.currentExam
-  if (!ex) return { records: [] as { r: ScoreRecord; i: number }[], subjects: [] as string[] }
-  return {
-    records: store.filteredRecords.map(function(r, i) { return { r, i } }),
-    subjects: ex.subjects
+/** 排序键：seq / studentName / classNo / total / classRank / sub:<科目> */
+const sort = useTableSort<ScoreRecord>({
+  storageKey: 'sort_grade_scores',
+  defaultSort: { key: 'seq', dir: 'asc' },
+  typeOf: function(key) {
+    if (key === 'seq' || key === 'total' || key === 'classRank') return 'number'
+    if (key === 'studentName') return 'pinyin'
+    if (key.indexOf('sub:') === 0) return 'number'
+    return 'text'
+  },
+  valueOf: function(r, key) {
+    if (key === 'seq') return r.seq
+    if (key === 'studentName') return r.studentName
+    if (key === 'classNo') return r.classNo || ''
+    if (key === 'total') return r.total
+    if (key === 'classRank') return r.classRank || null
+    if (key.indexOf('sub:') === 0) {
+      const v = r.scores[key.slice(4)]
+      return typeof v === 'number' ? v : null
+    }
+    return ''
   }
 })
 
-function onScoreInput(recordIndex: number, subject: string, value: string) {
+/** 表头列筛选：开「班级」一列（年级统考时一场考试含多个班） */
+const cf = useColumnFilters<ScoreRecord>({
+  baseRows: function() { return store.filteredRecords },
+  getRaw: function(r, field) {
+    return field === 'classNo' ? (r.classNo || '') : ''
+  }
+})
+
+const subjects = computed(function() { return store.currentExam ? store.currentExam.subjects : [] })
+/** 动态科目导致列下标浮动，这里统一算一次 */
+const colIndex = computed(function() {
+  const n = subjects.value.length
+  return { total: 3 + n, classRank: 4 + n, action: 5 + n }
+})
+
+/**
+ * 录入过程中冻结行序：光标停在分数框里时，改分会改变总分/排名，
+ * 若实时重排，正在输入的那一行会跳到别处、下一格也对不上人。
+ * 聚焦期间保持进入时的顺序，失焦后恢复实时排序。
+ */
+const sortHold = ref(false)
+const heldOrder = ref<string[]>([])
+
+function recordKey(r: ScoreRecord): string {
+  return r.idNumber || (r.studentName + '#' + r.seq)
+}
+
+function holdSort() {
+  if (sortHold.value) return
+  heldOrder.value = sort.apply(cf.apply(store.filteredRecords)).map(recordKey)
+  sortHold.value = true
+}
+
+function releaseSort() {
+  sortHold.value = false
+}
+
+/** 当前展示行：列筛选 → 排序（录入中保持进入时的行序） */
+const scoreRows = computed(function() {
+  const base = cf.apply(store.filteredRecords)
+  if (!sortHold.value) return sort.apply(base)
+  const pos = new Map<string, number>()
+  heldOrder.value.forEach(function(k, i) { pos.set(k, i) })
+  return base.slice().sort(function(a, b) {
+    const ia = pos.has(recordKey(a)) ? pos.get(recordKey(a))! : Number.MAX_SAFE_INTEGER
+    const ib = pos.has(recordKey(b)) ? pos.get(recordKey(b))! : Number.MAX_SAFE_INTEGER
+    return ia - ib
+  })
+})
+
+/**
+ * 写入单科分数：按记录对象定位真实下标。
+ * 表格现在可能已排序或筛选，显示下标 ≠ ex.records 下标，不能再按下标写。
+ */
+function onScoreInput(record: ScoreRecord, subject: string, value: string) {
   const ex = store.currentExam
   if (!ex) return
-  const realIndex = ex.records.findIndex(function(r) {
-    return r.idNumber === store.filteredRecords[recordIndex].idNumber &&
-           r.studentName === store.filteredRecords[recordIndex].studentName
-  })
+  const realIndex = ex.records.indexOf(record)
   if (realIndex < 0) return
-  const r = ex.records[realIndex]
   const num = parseFloat(value)
   if (!isNaN(num)) {
-    r.scores[subject] = num
+    record.scores[subject] = num
   } else if (value === '') {
-    delete r.scores[subject]
+    delete record.scores[subject]
   }
   // 重新计算总分和排名
-  store.updateRecord(ex.id, realIndex, r)
+  store.updateRecord(ex.id, realIndex, record)
 }
 
 function onAddStudentFromList(s: Student) {
@@ -134,10 +207,12 @@ function onAddStudentFromList(s: Student) {
   ui.showToast('已添加：' + s.name, 'success')
 }
 
-function onDeleteRecord(index: number) {
+function onDeleteRecord(record: ScoreRecord) {
   const ex = store.currentExam
   if (!ex) return
-  store.deleteRecord(ex.id, index)
+  const realIndex = ex.records.indexOf(record)
+  if (realIndex < 0) return
+  store.deleteRecord(ex.id, realIndex)
   ui.showToast('成绩记录已删除', 'info')
 }
 
@@ -303,40 +378,70 @@ function onAddAllStudents() {
         <span>最低 {{ store.stats.minTotal }}</span>
         <span class="sep">|</span>
         <span>及格率 {{ store.stats.passRate }}%</span>
+        <span class="sep">|</span>
+        <span>显示 {{ scoreRows.length }} 人</span>
+        <span class="table-hint">点击表头排序 · 📌 冻结列</span>
       </div>
 
-      <!-- 成绩表 -->
-      <div class="table-wrap" v-if="scoreTableData.records.length > 0">
+      <!-- 成绩表：表头吸顶 + 序号/姓名冻结 + 表头排序 -->
+      <div class="table-wrap" v-if="scoreRows.length > 0">
         <table class="data-table">
           <thead>
-            <tr>
-              <th>序号</th>
-              <th>姓名</th>
-              <th>班级</th>
-              <th v-for="s in scoreTableData.subjects" :key="s">{{ s }}</th>
-              <th>总分</th>
-              <th>班排名</th>
-              <th>操作</th>
+            <tr ref="headRow">
+              <FrozenTh
+                :index="0" :frozen="fc.isFrozen(0)" :boundary="fc.isBoundary(0)" :styleObj="fc.colStyle(0)"
+                sortable :sortDir="sort.dirOf('seq')" @toggle="fc.toggle" @sort="sort.toggle('seq')"
+              >序号</FrozenTh>
+              <FrozenTh
+                :index="1" :frozen="fc.isFrozen(1)" :boundary="fc.isBoundary(1)" :styleObj="fc.colStyle(1)"
+                sortable :sortDir="sort.dirOf('studentName')" @toggle="fc.toggle" @sort="sort.toggle('studentName')"
+              >姓名</FrozenTh>
+              <FrozenTh
+                :index="2" :frozen="fc.isFrozen(2)" :boundary="fc.isBoundary(2)" :styleObj="fc.colStyle(2)"
+                sortable :sortDir="sort.dirOf('classNo')" @toggle="fc.toggle" @sort="sort.toggle('classNo')"
+              >班级<ColumnFilter label="班级" :values="cf.options('classNo')" v-model="cf.filters.classNo" /></FrozenTh>
+              <FrozenTh
+                v-for="(s, si) in subjects" :key="s"
+                :index="3 + si" :frozen="fc.isFrozen(3 + si)" :boundary="fc.isBoundary(3 + si)" :styleObj="fc.colStyle(3 + si)"
+                sortable :sortDir="sort.dirOf('sub:' + s)" @toggle="fc.toggle" @sort="sort.toggle('sub:' + s)"
+              >{{ s }}</FrozenTh>
+              <FrozenTh
+                :index="colIndex.total" :frozen="fc.isFrozen(colIndex.total)" :boundary="fc.isBoundary(colIndex.total)" :styleObj="fc.colStyle(colIndex.total)"
+                sortable :sortDir="sort.dirOf('total')" @toggle="fc.toggle" @sort="sort.toggle('total')"
+              >总分</FrozenTh>
+              <FrozenTh
+                :index="colIndex.classRank" :frozen="fc.isFrozen(colIndex.classRank)" :boundary="fc.isBoundary(colIndex.classRank)" :styleObj="fc.colStyle(colIndex.classRank)"
+                sortable :sortDir="sort.dirOf('classRank')" @toggle="fc.toggle" @sort="sort.toggle('classRank')"
+              >班排名</FrozenTh>
+              <FrozenTh
+                :index="colIndex.action" :frozen="fc.isFrozen(colIndex.action)" :boundary="fc.isBoundary(colIndex.action)" :styleObj="fc.colStyle(colIndex.action)"
+                @toggle="fc.toggle"
+              >操作</FrozenTh>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="item in scoreTableData.records" :key="item.r.idNumber || item.r.seq">
-              <td>{{ item.r.seq }}</td>
-              <td class="name-cell">{{ item.r.studentName }}</td>
-              <td>{{ item.r.classNo }}</td>
-              <td v-for="s in scoreTableData.subjects" :key="s" class="score-cell">
+            <tr v-for="item in scoreRows" :key="recordKey(item)">
+              <td :class="fc.colClass(0)" :style="fc.colStyle(0)">{{ item.seq }}</td>
+              <td :class="fc.colClass(1)" :style="fc.colStyle(1)" class="name-cell">{{ item.studentName }}</td>
+              <td :class="fc.colClass(2)" :style="fc.colStyle(2)">{{ item.classNo }}</td>
+              <td
+                v-for="(s, si) in subjects" :key="s"
+                :class="fc.colClass(3 + si)" :style="fc.colStyle(3 + si)" class="score-cell"
+              >
                 <input
                   type="number"
                   class="score-input"
-                  :value="item.r.scores[s] ?? ''"
-                  @change="onScoreInput(item.i, s, ($event.target as HTMLInputElement).value)"
+                  :value="item.scores[s] ?? ''"
+                  @focus="holdSort"
+                  @blur="releaseSort"
+                  @change="onScoreInput(item, s, ($event.target as HTMLInputElement).value)"
                   step="0.5"
                   min="0"
                 >
               </td>
-              <td class="total-cell">{{ item.r.total }}</td>
-              <td>{{ item.r.classRank || '-' }}</td>
-              <td><button class="btn-sm danger" @click="onDeleteRecord(item.i)">删除</button></td>
+              <td :class="fc.colClass(colIndex.total)" :style="fc.colStyle(colIndex.total)" class="total-cell">{{ item.total }}</td>
+              <td :class="fc.colClass(colIndex.classRank)" :style="fc.colStyle(colIndex.classRank)">{{ item.classRank || '-' }}</td>
+              <td :class="fc.colClass(colIndex.action)" :style="fc.colStyle(colIndex.action)"><button class="btn-sm danger" @click="onDeleteRecord(item)">删除</button></td>
             </tr>
           </tbody>
         </table>
@@ -418,8 +523,9 @@ function onAddAllStudents() {
 .btn-sm.danger { color: var(--danger); border-color: var(--danger-light); }
 .btn-sm.danger:hover { background: var(--danger-light); }
 
-.stats-bar { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--gray-500); margin-bottom: 12px; padding: 8px 12px; background: var(--bg-card); border-radius: 6px; }
+.stats-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--gray-500); margin-bottom: 12px; padding: 8px 12px; background: var(--bg-card); border-radius: 6px; }
 .sep { color: var(--gray-300); }
+.table-hint { margin-left: auto; font-size: 12px; color: var(--gray-400); white-space: nowrap; }
 
 .exam-list { display: flex; flex-direction: column; gap: 8px; }
 .exam-card {
@@ -435,7 +541,7 @@ function onAddAllStudents() {
 .exam-actions { display: flex; gap: 6px; }
 
 .table-wrap { flex: 1; overflow: auto; background: var(--bg-card); border-radius: 8px; border: 1px solid var(--gray-200); }
-.data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.data-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
 thead th {
   background: var(--gray-50); padding: 8px; text-align: center; font-weight: 600;
   color: var(--gray-600); border-bottom: 2px solid var(--gray-200);

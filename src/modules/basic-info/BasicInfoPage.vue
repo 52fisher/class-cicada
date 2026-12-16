@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { useStudentStore } from '../../shared/store/useStudentStore'
 import { useUIStore } from '../../shared/store/useUIStore'
 import { INSURANCE_OPTIONS, GRADE_OPTIONS, FAMILY_MEMBER_MAX } from '../../shared/types/constant'
@@ -11,10 +12,16 @@ import type { GuardianKeywordGroup } from '../../shared/types/specialTag'
 import ColumnFilter from '../../shared/components/common/ColumnFilter.vue'
 import FrozenTh from '../../shared/components/common/FrozenTh.vue'
 import { useFrozenColumns } from '../../shared/composables/useFrozenColumns'
+import { useTableSort } from '../../shared/composables/useTableSort'
+import { useColumnFilters } from '../../shared/composables/useColumnFilters'
 import { importBasicInfoExcel, exportBasicInfoTemplate, exportBasicInfoExcel } from './utils/basicInfoExcel'
 
 const studentStore = useStudentStore()
 const ui = useUIStore()
+const router = useRouter()
+
+/** 表格行：s 为学生记录，i 为在 students 中的原始下标（编辑/回写按它定位，排序不影响） */
+interface Row { s: Student; i: number }
 
 /** 表格冻结列：默认冻结到姓名列（状态/序号/姓名，第 3 列） */
 const headRow = ref<HTMLElement | null>(null)
@@ -28,8 +35,6 @@ const socialSecurityFilter = ref('') // '' = 全部, 'yes' = 已购, 'no' = 未�
 const gradeFilter = ref('')
 /** 特殊学生标签筛选：'' = 全部学生, '*any' = 任意特殊学生, 其余为具体标签编码 */
 const specialTagFilter = ref('')
-/** 表头列筛选（Excel 风格）：字段 → 选中值列表（空数组 = 不过滤） */
-const colFilters = ref<Record<string, string[]>>({})
 const editingStudent = ref<Student | null>(null)
 const editingIndex = ref(-1)
 const basicFileInput = ref<HTMLInputElement>()
@@ -45,10 +50,10 @@ function cellRaw(s: Student, field: string): string {
 }
 
 /**
- * 应用「除 excludeField 之外」的全部筛选条件，返回候选行。
- * 过滤表用 excludeField=''；各列筛选面板的计数用 excludeField=当前列（该列自己的勾选不压缩自己的候选数量）。
+ * 应用搜索与下拉筛选（不含表头列筛选），返回候选行。
+ * 表头列筛选交给公共 useColumnFilters 处理，两段分开便于列筛选面板按列统计人数。
  */
-function baseList(excludeField = ''): { s: Student; i: number }[] {
+function preRows(): Row[] {
   let list = studentStore.students.map(function(s, i) { return { s, i } })
   const q = searchQuery.value
   if (q.trim()) {
@@ -76,75 +81,54 @@ function baseList(excludeField = ''): { s: Student; i: number }[] {
   } else if (specialTagFilter.value) {
     list = list.filter(function(item) { return (item.s.specialTags || []).includes(specialTagFilter.value) })
   }
-  // 表头列筛选（Excel 风格）
-  const activeFields = Object.keys(colFilters.value).filter(function(f) { return f !== excludeField && colFilterActive(f) })
-  if (activeFields.length > 0) {
-    list = list.filter(function(item) {
-      return activeFields.every(function(f) { return passesColFilter(item.s, f) })
-    })
-  }
   return list
 }
 
-/** 生成某列的全部不同值 + 该项在当前其他筛选条件下的行数（供 ColumnFilter 显示"(n)"） */
-function colValues(field: string, fallback = '(空)'): { display: string; raw: string; count: number }[] {
-  const counts = new Map<string, number>()
-  for (const item of baseList(field)) {
-    const raw = cellRaw(item.s, field)
-    counts.set(raw, (counts.get(raw) || 0) + 1)
+/** 表头列筛选（Excel 风格）：状态与计数逻辑走公共 composable，页面只声明取值方式 */
+const cf = useColumnFilters<Row>({
+  baseRows: preRows,
+  getRaw: function(row, field) { return cellRaw(row.s, field) }
+})
+
+/** 表格排序：只给“改了也不会当场挪位”的列开放（保险/社保是行内可编辑，排序后会边改边跳） */
+const sort = useTableSort<Row>({
+  storageKey: 'sort_basic_info',
+  defaultSort: null,
+  typeOf: function(key) {
+    if (key === 'seq') return 'number'
+    if (key === 'name') return 'pinyin'
+    return 'text'
+  },
+  valueOf: function(row, key) {
+    const s = row.s
+    if (key === 'seq') return s.seq
+    if (key === 'name') return s.name
+    if (key === 'gender') return s.gender
+    if (key === 'ethnicity') return s.ethnicity
+    if (key === 'birthDate') return s.birthDate
+    return ''
   }
-  const seen = new Map<string, string>()
-  for (const s of studentStore.students) {
-    const raw = cellRaw(s, field)
-    const display = raw.trim() === '' ? fallback : raw
-    if (!seen.has(display)) seen.set(display, raw)
-  }
-  return Array.from(seen.entries()).sort(function(a, b) {
-    if (a[1] === '' ) return 1
-    if (b[1] === '') return -1
-    return String(a[0]).localeCompare(String(b[0]), 'zh-Hans-CN')
-  }).map(function(e) { return { display: e[0], raw: e[1], count: counts.get(e[1]) || 0 } })
-}
+})
 
 /** 四个表头筛选列的选项（含人数），一次性计算并缓存 */
 const filterOptions = computed(function() {
   return {
-    gender: colValues('gender'),
-    ethnicity: colValues('ethnicity'),
-    insurance: colValues('insurance', '未购买'),
-    socialSecurity: colValues('socialSecurity')
+    gender: cf.options('gender'),
+    ethnicity: cf.options('ethnicity'),
+    insurance: cf.options('insurance'),
+    socialSecurity: cf.options('socialSecurity')
   }
 })
 
 /** 当前生效的筛选条件数量（移动端筛选按钮上的角标） */
 const activeFilterCount = computed(function() {
-  let n = 0
+  let n = cf.activeCount.value
   if (insuranceFilter.value) n++
   if (socialSecurityFilter.value) n++
   if (gradeFilter.value) n++
   if (specialTagFilter.value) n++
-  for (const k of Object.keys(colFilters.value)) {
-    if (colFilterActive(k)) n++
-  }
   return n
 })
-
-/** 判断某列当前是否有筛选 */
-function colFilterActive(field: string): boolean {
-  const v = colFilters.value[field]
-  return Array.isArray(v) && v.length > 0
-}
-
-/** 单元格是否命中某列的筛选（空值项在筛选选中了空值时通过；保险空值按「未购买」口径） */
-function passesColFilter(s: Student, field: string): boolean {
-  const v = colFilters.value[field]
-  if (!Array.isArray(v) || v.length === 0) return true
-  const raw = cellRaw(s, field)
-  if (v.includes(raw)) return true
-  // 兼容旧版选择：保险列早期把空值保存为 ''，现在口径统一为「未购买」
-  if (field === 'insurance' && raw === '未购买' && v.includes('')) return true
-  return false
-}
 
 /** 导入统一基础信息表（含家庭基本信息，允许留空） */
 function onImportBasicClick() { basicFileInput.value?.click() }
@@ -189,7 +173,8 @@ onMounted(function() {
 })
 
 const filteredList = computed(function() {
-  return baseList('')
+  // 先应用列筛选，再排序（排序只影响展示，行里的 i 仍是原始下标）
+  return sort.apply(cf.apply(preRows()))
 })
 
 const stats = computed(function() {
@@ -294,10 +279,20 @@ function cancelEdit() {
   editingIndex.value = -1
 }
 
-/** 跳转困难认定页完善家庭信息：先关闭编辑对话框再跳转 */
+/**
+ * 跳转困难认定页完善家庭信息：
+ * 带上学生标识与 tab=family，目标页据此直接选中该生并打开家庭基本信息栏，
+ * 不用再在左侧名单里重新找人。优先用身份证号定位（唯一），序号/姓名兜底。
+ */
 function goDifficulty() {
+  const s = editingStudent.value
+  if (!s) return
+  const query: Record<string, string> = { tab: 'family' }
+  if (s.idNumber) query.student = s.idNumber
+  if (s.seq !== undefined && s.seq !== null && String(s.seq) !== '') query.seq = String(s.seq)
+  if (s.name) query.name = s.name
   cancelEdit()
-  window.location.hash = '#/difficulty'
+  router.push({ name: 'difficulty', query })
 }
 
 function inlineUpdate(student: Student, field: keyof Student, value: string) {
@@ -390,15 +385,15 @@ function statusColor(s: Student): string {
         <thead>
           <tr ref="headRow">
             <FrozenTh :index="0" :frozen="fc.isFrozen(0)" :boundary="fc.isBoundary(0)" :styleObj="fc.colStyle(0)" @toggle="fc.toggle">状态</FrozenTh>
-            <FrozenTh :index="1" :frozen="fc.isFrozen(1)" :boundary="fc.isBoundary(1)" :styleObj="fc.colStyle(1)" @toggle="fc.toggle">序号</FrozenTh>
-            <FrozenTh :index="2" :frozen="fc.isFrozen(2)" :boundary="fc.isBoundary(2)" :styleObj="fc.colStyle(2)" @toggle="fc.toggle">姓名</FrozenTh>
-            <FrozenTh :index="3" :frozen="fc.isFrozen(3)" :boundary="fc.isBoundary(3)" :styleObj="fc.colStyle(3)" @toggle="fc.toggle">性别<ColumnFilter label="性别" :values="filterOptions.gender" v-model="colFilters['gender']" /></FrozenTh>
-            <FrozenTh :index="4" :frozen="fc.isFrozen(4)" :boundary="fc.isBoundary(4)" :styleObj="fc.colStyle(4)" @toggle="fc.toggle">民族<ColumnFilter label="民族" :values="filterOptions.ethnicity" v-model="colFilters['ethnicity']" /></FrozenTh>
-            <FrozenTh :index="5" :frozen="fc.isFrozen(5)" :boundary="fc.isBoundary(5)" :styleObj="fc.colStyle(5)" @toggle="fc.toggle">出生年月</FrozenTh>
+            <FrozenTh :index="1" :frozen="fc.isFrozen(1)" :boundary="fc.isBoundary(1)" :styleObj="fc.colStyle(1)" sortable :sortDir="sort.dirOf('seq')" @toggle="fc.toggle" @sort="sort.toggle('seq')">序号</FrozenTh>
+            <FrozenTh :index="2" :frozen="fc.isFrozen(2)" :boundary="fc.isBoundary(2)" :styleObj="fc.colStyle(2)" sortable :sortDir="sort.dirOf('name')" @toggle="fc.toggle" @sort="sort.toggle('name')">姓名</FrozenTh>
+            <FrozenTh :index="3" :frozen="fc.isFrozen(3)" :boundary="fc.isBoundary(3)" :styleObj="fc.colStyle(3)" sortable :sortDir="sort.dirOf('gender')" @toggle="fc.toggle" @sort="sort.toggle('gender')">性别<ColumnFilter label="性别" :values="filterOptions.gender" v-model="cf.filters.gender" /></FrozenTh>
+            <FrozenTh :index="4" :frozen="fc.isFrozen(4)" :boundary="fc.isBoundary(4)" :styleObj="fc.colStyle(4)" sortable :sortDir="sort.dirOf('ethnicity')" @toggle="fc.toggle" @sort="sort.toggle('ethnicity')">民族<ColumnFilter label="民族" :values="filterOptions.ethnicity" v-model="cf.filters.ethnicity" /></FrozenTh>
+            <FrozenTh :index="5" :frozen="fc.isFrozen(5)" :boundary="fc.isBoundary(5)" :styleObj="fc.colStyle(5)" sortable :sortDir="sort.dirOf('birthDate')" @toggle="fc.toggle" @sort="sort.toggle('birthDate')">出生年月</FrozenTh>
             <FrozenTh :index="6" :frozen="fc.isFrozen(6)" :boundary="fc.isBoundary(6)" :styleObj="fc.colStyle(6)" @toggle="fc.toggle">身份证号码</FrozenTh>
             <FrozenTh :index="7" :frozen="fc.isFrozen(7)" :boundary="fc.isBoundary(7)" :styleObj="fc.colStyle(7)" @toggle="fc.toggle">家长手机</FrozenTh>
-            <FrozenTh :index="8" :frozen="fc.isFrozen(8)" :boundary="fc.isBoundary(8)" :styleObj="fc.colStyle(8)" @toggle="fc.toggle">保险购买<ColumnFilter label="保险购买" :values="filterOptions.insurance" v-model="colFilters['insurance']" /></FrozenTh>
-            <FrozenTh :index="9" :frozen="fc.isFrozen(9)" :boundary="fc.isBoundary(9)" :styleObj="fc.colStyle(9)" @toggle="fc.toggle">社保年份<ColumnFilter label="社保年份" :values="filterOptions.socialSecurity" v-model="colFilters['socialSecurity']" /></FrozenTh>
+            <FrozenTh :index="8" :frozen="fc.isFrozen(8)" :boundary="fc.isBoundary(8)" :styleObj="fc.colStyle(8)" @toggle="fc.toggle">保险购买<ColumnFilter label="保险购买" :values="filterOptions.insurance" v-model="cf.filters.insurance" /></FrozenTh>
+            <FrozenTh :index="9" :frozen="fc.isFrozen(9)" :boundary="fc.isBoundary(9)" :styleObj="fc.colStyle(9)" @toggle="fc.toggle">社保年份<ColumnFilter label="社保年份" :values="filterOptions.socialSecurity" v-model="cf.filters.socialSecurity" /></FrozenTh>
             <FrozenTh :index="10" :frozen="fc.isFrozen(10)" :boundary="fc.isBoundary(10)" :styleObj="fc.colStyle(10)" @toggle="fc.toggle">特殊标签</FrozenTh>
             <FrozenTh :index="11" :frozen="fc.isFrozen(11)" :boundary="fc.isBoundary(11)" :styleObj="fc.colStyle(11)" @toggle="fc.toggle">操作</FrozenTh>
           </tr>

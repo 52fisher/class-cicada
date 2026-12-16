@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useStudentStore } from '../../shared/store/useStudentStore'
 import EditorHeader from '../../components/layout/EditorHeader.vue'
 import EditorSidebar from '../../components/layout/EditorSidebar.vue'
@@ -11,6 +12,8 @@ import { APP_SLOGAN_WARM } from '../../shared/utils/appVersion'
 
 const store = useStudentStore()
 const ui = useUIStore()
+const route = useRoute()
+const router = useRouter()
 
 onMounted(function() {
   store.init()
@@ -18,7 +21,44 @@ onMounted(function() {
   document.addEventListener('keydown', onKeyDown)
   document.addEventListener('close-modal', onCloseModal)
   document.addEventListener('confirm-reset', onConfirmReset)
+  // 首次挂载（从基础信息页带参跳转进来）即定位
+  applyDeepLink()
 })
+
+/**
+ * 带参跳转入口（基础信息编辑弹窗的「去困难认定完善家庭信息」）：
+ * ?student=身份证号&seq=序号&name=姓名&tab=family
+ *
+ * 用「路由参数 watch」而不是 onActivated：App.vue 的 <keep-alive><router-view/></keep-alive>
+ * 实际并未缓存页面组件（实测每次切换都会重建），onActivated 不会触发；
+ * watch 在「重建后重新进入」和「将来真的启用缓存后复用实例」两种情况下都能生效。
+ */
+watch(function() { return route.query }, function() { applyDeepLink() })
+
+function applyDeepLink() {
+  const q = route.query
+  const studentId = typeof q.student === 'string' ? q.student : ''
+  const seq = typeof q.seq === 'string' ? q.seq : ''
+  const name = typeof q.name === 'string' ? q.name : ''
+  const tab = typeof q.tab === 'string' ? q.tab : ''
+  if (!studentId && !seq && !name) return
+
+  if (store.students.length === 0) store.init()
+  let idx = -1
+  // 身份证号唯一，优先；序号/姓名用于旧数据或手工补录的学生
+  if (studentId) idx = store.students.findIndex(function(s) { return s.idNumber === studentId })
+  if (idx < 0 && seq) idx = store.students.findIndex(function(s) { return String(s.seq) === seq })
+  if (idx < 0 && name) idx = store.students.findIndex(function(s) { return s.name === name })
+
+  if (idx >= 0) {
+    store.searchQuery = '' // 清掉侧栏搜索词，保证选中的学生在名单里可见
+    store.selectStudent(idx)
+  }
+  if (tab === 'family' || tab === 'basic' || tab === 'template') store.switchTab(tab)
+
+  // 参数用完即清：否则从其它页面切回本页（keep-alive 复用）会被重复定位
+  router.replace({ path: route.path })
+}
 
 onUnmounted(function() {
   document.removeEventListener('keydown', onKeyDown)

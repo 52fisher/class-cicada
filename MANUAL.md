@@ -335,6 +335,10 @@ class-cicada/
 
 * 表格 + 搜索（姓名 / 身份证 / 序号）+ 过滤器（保险 / 社保 / 年级）。
 
+* **表头排序（1.9.7）**：序号 / 姓名 / 性别 / 民族 / 出生年月 五列表头可点，升序 → 降序 → 取消三态循环，当前列箭头变 ▲/▼ 并高亮；姓名按拼音音序、数字段按数值比较；空值恒排最后；排序状态存 localStorage（`sort_basic_info`），下次打开保持。保险购买 / 社保年份两列**刻意不开排序**——它们是行内可编辑下拉/输入，排序后会出现"边改边跳行"。
+
+* **去困难认定完善家庭信息（1.9.7）**：编辑弹窗里的 `a.member-nav-btn` 会带 `?student=身份证号&seq&name&tab=family` 跳转，目标页按"身份证 → 序号 → 姓名"依次定位、清空侧栏搜索词后选中该生并切到「家庭基本信息」栏，随后用 `router.replace` 清掉参数（重复进入不会重复定位）；跳转前先 `cancelEdit()` 关闭弹窗。定位用**监听路由参数**实现，不依赖 keep-alive 缓存（实测 `<keep-alive><router-view/></keep-alive>` 并未缓存页面组件，`onActivated` 不触发）。
+
 * 行内编辑与弹窗编辑；完整度状态灯（8 必填字段 + 至少 1 位家庭成员）。
 * **编辑弹窗含详细家庭信息**：打开编辑时可一并维护最多 6 组家庭成员（姓名 / 与学生关系 / 工作单位 / 职业 / 年收入 / 健康状况）与家庭基本信息（父亲联系电话 / 母亲联系电话 / 学生户籍地 / 补助类型 / 备注）；保存时自动过滤空白成员。父/母姓名、工作单位、现居住地址、困难等级由家庭成员与学生字段承载（"现居住地址/困难等级"与学生的"详细通讯地址/上一期困难等级认定"为同一字段）。
 
@@ -363,6 +367,13 @@ class-cicada/
 * 考试 CRUD（科目按年级自动过滤）；新建考试后自动按系统学生顺序带入全部同年级学生，序号连续 1..n（进入成绩录入时自动补齐新增学生，不再需要手动点「全部学生」）。
 
 * 成绩录入（总分 / 平均分自动计算，班 / 年级排名自动重算）；班级排名按班级数字归一化分组（「7班」「07」「7」视为同一班），同班学生统一排名。
+
+* **录入表头排序 / 冻结 / 筛选（1.9.7）**：
+  * 排序：学号 `seq`、姓名 `studentName`（拼音）、班级 `classNo`（文本，数值化比较）、各科 `sub:<科目>`、总分 `total`、班排名 `classRank` 均可点表头三态排序；默认按学号升序，状态存 `sort_grade_scores`。
+  * 冻结：`useFrozenColumns({storageKey:'fc_grade_scores', defaultCols:2})` 冻结「序号 + 姓名」，表头 📌 可改冻结边界、再点取消；表头吸顶仍由 `thead th{position:sticky;top:0}` 提供，`border-collapse` 用 `separate` 配合 sticky 列。
+  * 筛选：「班级」表头 📥 面板按班级多选，选项自带人数，可搜索/全选/清空；统计栏显示「显示 N 人」。
+  * 防跳行：分数输入框 `focus` 时快照当前行序（`sortHold/heldOrder`），录入过程中表格不再重排，`blur` 后按新分数/排名重新排序。
+  * 定位修复：改分与删除都按**记录对象**（`ex.records.indexOf(record)`）定位，不再用显示下标——筛选/排序后删除不会删错学生。
 
 * **成绩导入（两种来源，同一入口）**：
   * 在线阅卷系统成绩榜（多 sheet、两行表头）：自动识别「总分」sheet 与各单科 sheet，按合并单元格解析每科得分列；剔除末行统计行；学籍号为空时按「姓名 + 班级」匹配（班级归一化）。
@@ -535,6 +546,10 @@ class-cicada/
 | 卫生值日 | `modules/hygiene/utils/hygieneExport.ts`      | `exportDutyExcel` / `exportAllDutiesExcel` / `dutyToText` / `printDuty` / `printDutyDetail` / `printAllDuties` / `exportDutyGroupRosterExcel` / `printDutyGroupRoster`（小组名单按负责区域分块、组别合并） |
 | 卫生值日 | `modules/hygiene/utils/hygieneAlloc.ts`       | `computeAlloc` / `resolveWholeCategory` / `slotsOf` / `parseJobs` / `applyAreaJobs`（纯函数分配算法）           |
 | 卫生值日 | `modules/hygiene/utils/hygieneRound.ts`       | `buildRound`（轮次序列纯函数：单序列/双序列轮换，无日期）                                                   |
+| 公共   | `shared/utils/tableSort.ts`                   | `compareValues` / `sortByState` / `isEmptyCell`（全站统一排序规则：number / text / pinyin，空值恒排后、稳定排序） |
+| 公共   | `shared/composables/useTableSort.ts`          | `sort` / `toggle` / `dirOf` / `apply`（表头三态排序 + `storageKey` 记忆）                                     |
+| 公共   | `shared/composables/useColumnFilters.ts`      | `filters` / `options()` / `passes` / `apply`（列筛选，选项带行数统计，本列不参与自身计数）                     |
+| 公共   | `shared/components/common/FrozenTh.vue`       | 表头单元格：`sortable` + `sortDir` + `@sort` + `#filter` 插槽 + 📌 冻结边界                                    |
 | 报表填报 | `modules/report/utils/fieldRegistry.ts`      | `STATIC_FIELDS` / `buildGradeFields` / `resolveFieldValue`（字段注册表 + 统一取值）                    |
 | 报表填报 | `modules/report/utils/reportSort.ts`         | `compareCell` / `inferSortType`（数值/字典序/拼音首字母三种排序纯函数）                                      |
 | 报表填报 | `modules/report/utils/reportImport.ts`       | `parsePastedNames` / `matchNamesToStudents`（粘贴名单切割清洗 + 匹配）                                        |
