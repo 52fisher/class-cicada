@@ -8,6 +8,7 @@ import BuildingDialog from './components/BuildingDialog.vue'
 import RoomBatchDialog from './components/RoomBatchDialog.vue'
 import BedAssignDialog from './components/BedAssignDialog.vue'
 import type { DormBuilding, DormBed } from '../../shared/types/common'
+import { matchQuery } from '../../shared/utils/pinyinSearch'
 
 const store = useDormStore()
 const ui = useUIStore()
@@ -30,6 +31,8 @@ onMounted(function() {
 
 onUnmounted(function() {
   store.stopAutoSave()
+  cleanupPointer()
+  if (undoTimer) clearTimeout(undoTimer)
 })
 
 // ===== 楼栋管理 =====
@@ -93,14 +96,23 @@ function getRoomStats(roomId: string, bedCount: number) {
 
 // ===== 床位分配 =====
 function openBedAssign(bed: DormBed) {
+  if (suppressClick.value) return
   editingBed.value = JSON.parse(JSON.stringify(bed)) as DormBed
   showBedDialog.value = true
 }
 
 function onBedAssign(data: { studentName: string; idNumber: string; classNo: string; checkInDate: string }) {
   if (!editingBed.value) return
-  store.assignStudent(editingBed.value.id, data.studentName, data.idNumber, data.classNo, data.checkInDate)
-  ui.showToast('床位分配成功', 'success')
+  const bed = editingBed.value
+  const dup = store.findStudentBed(data.idNumber, data.studentName)
+  const movedFrom = dup && dup.id !== bed.id ? dup : null
+  store.assignStudent(bed.id, data.studentName, data.idNumber, data.classNo, data.checkInDate)
+  if (movedFrom) {
+    const room = store.rooms.find(function(r) { return r.id === movedFrom.roomId })
+    ui.showToast('已分配，并从原床位' + (room ? ' ' + room.roomNo + '房' : '') + ' 自动移出', 'success')
+  } else {
+    ui.showToast('床位分配成功', 'success')
+  }
   showBedDialog.value = false
 }
 
@@ -109,6 +121,162 @@ function onBedUnassign() {
   store.unassignStudent(editingBed.value.id)
   ui.showToast('已清空床位', 'info')
   showBedDialog.value = false
+}
+
+// ===== 床位图：拖拽换床 =====
+const dragBedId = ref('')
+const overBedId = ref('')
+const ghost = ref<{ name: string; x: number; y: number } | null>(null)
+const suppressClick = ref(false)
+const tabRoomsEl = ref<HTMLElement>()
+/** 最近一次拖拽结果（用于撤销） */
+const lastMove = ref<{ fromId: string; toId: string; label: string } | null>(null)
+let undoTimer: number | null = null
+
+let pendingBed: DormBed | null = null
+let pressStart: { x: number; y: number } | null = null
+let longPressTimer: number | null = null
+let longPressFired = false
+let dragging = false
+
+function onBedPointerDown(e: PointerEvent, bed: DormBed) {
+  if (!bed.studentName) return
+  if (e.pointerType === 'mouse' && e.button !== 0) return
+  pendingBed = bed
+  pressStart = { x: e.clientX, y: e.clientY }
+  dragging = false
+  longPressFired = false
+  if (e.pointerType !== 'mouse') {
+    // 触屏：长按 260ms 进入拖拽，避免和上下滑动冲突
+    longPressTimer = window.setTimeout(function () {
+      longPressFired = true
+      if (pendingBed) startDrag(pendingBed, pressStart ? pressStart.x : 0, pressStart ? pressStart.y : 0)
+    }, 260)
+  }
+  window.addEventListener('pointermove', onPointerMove, { passive: false })
+  window.addEventListener('pointerup', onPointerUp)
+  window.addEventListener('pointercancel', onPointerCancel)
+}
+
+function startDrag(bed: DormBed, x: number, y: number) {
+  dragging = true
+  dragBedId.value = bed.id
+  ghost.value = { name: bed.studentName, x: x, y: y }
+  overBedId.value = bedIdAt(x, y)
+}
+
+function onPointerMove(e: PointerEvent) {
+  if (!pendingBed || !pressStart) return
+  if (!dragging) {
+    const dist = Math.hypot(e.clientX - pressStart.x, e.clientY - pressStart.y)
+    if (dist < 5) return
+    if (e.pointerType !== 'mouse' && !longPressFired) return
+    startDrag(pendingBed, e.clientX, e.clientY)
+  }
+  e.preventDefault()
+  if (ghost.value) ghost.value = { name: ghost.value.name, x: e.clientX, y: e.clientY }
+  overBedId.value = bedIdAt(e.clientX, e.clientY)
+  autoScrollWhileDrag(e.clientX, e.clientY)
+}
+
+function bedIdAt(x: number, y: number): string {
+  const el = document.elementFromPoint(x, y) as HTMLElement | null
+  const cell = el && el.closest ? el.closest('.bed-cell') as HTMLElement | null : null
+  return cell && cell.dataset.bedId ? cell.dataset.bedId : ''
+}
+
+function autoScrollWhileDrag(x: number, y: number) {
+  const box = tabRoomsEl.value
+  if (!box) return
+  const rect = box.getBoundingClientRect()
+  const edge = 56
+  if (y > rect.bottom - edge) box.scrollTop += 16
+  else if (y < rect.top + edge) box.scrollTop -= 16
+  if (x > rect.right - edge) box.scrollLeft += 16
+  else if (x < rect.left + edge) box.scrollLeft -= 16
+}
+
+function onPointerUp() {
+  const fromId = dragBedId.value
+  const toId = overBedId.value
+  const wasDragging = dragging
+  cleanupPointer()
+  if (!wasDragging) return
+  suppressClick.value = true
+  window.setTimeout(function () { suppressClick.value = false }, 320)
+  if (!fromId || !toId || fromId === toId) return
+  const fromBed = store.beds.find(function(b) { return b.id === fromId })
+  const toBed = store.beds.find(function(b) { return b.id === toId })
+  if (!fromBed || !toBed || !fromBed.studentName) return
+  const targetRoom = store.rooms.find(function(r) { return r.id === toBed.roomId })
+  const movedName = fromBed.studentName
+  const otherName = toBed.studentName
+  const result = store.moveOrSwapBeds(fromId, toId)
+  if (result === 'move') {
+    rememberMove(fromId, toId, '「' + movedName + '」已移到 ' + (targetRoom ? targetRoom.roomNo + '房 ' : '') + toBed.bedNo + '床')
+    ui.showToast('「' + movedName + '」已移到 ' + (targetRoom ? targetRoom.roomNo + '房 ' : '') + toBed.bedNo + '床', 'success')
+  } else if (result === 'swap') {
+    rememberMove(fromId, toId, '「' + movedName + '」与「' + otherName + '」已对调')
+    ui.showToast('「' + movedName + '」与「' + otherName + '」床位已对调', 'success')
+  }
+}
+
+function rememberMove(fromId: string, toId: string, label: string) {
+  lastMove.value = { fromId: fromId, toId: toId, label: label }
+  if (undoTimer) clearTimeout(undoTimer)
+  undoTimer = window.setTimeout(function () { lastMove.value = null }, 10000)
+}
+
+/** 撤销最近一次拖拽（对调/移动都可逆） */
+function undoLastMove() {
+  const op = lastMove.value
+  if (!op) return
+  const res = store.moveOrSwapBeds(op.toId, op.fromId)
+  lastMove.value = null
+  if (undoTimer) { clearTimeout(undoTimer); undoTimer = null }
+  ui.showToast(res === 'none' ? '床位已变化，无法撤销' : '已撤销上一次换床', res === 'none' ? 'error' : 'info')
+}
+
+function onPointerCancel() {
+  cleanupPointer()
+}
+
+function cleanupPointer() {
+  if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null }
+  window.removeEventListener('pointermove', onPointerMove)
+  window.removeEventListener('pointerup', onPointerUp)
+  window.removeEventListener('pointercancel', onPointerCancel)
+  pendingBed = null
+  pressStart = null
+  longPressFired = false
+  dragging = false
+  dragBedId.value = ''
+  overBedId.value = ''
+  ghost.value = null
+}
+// ===== 床位图：按姓名定位 =====
+const bedQuery = ref('')
+
+const hitBedIds = computed<string[]>(function() {
+  const q = bedQuery.value.trim()
+  if (!q) return []
+  return store.beds.filter(function(b) {
+    return b.studentName && matchQuery(q, b.studentName, b.classNo, b.bedNo)
+  }).map(function(b) { return b.id })
+})
+
+function isHit(bed: DormBed): boolean {
+  return hitBedIds.value.indexOf(bed.id) >= 0
+}
+
+function locateFirstHit() {
+  const id = hitBedIds.value[0]
+  if (!id) {
+    ui.showToast('没有找到匹配的学生', 'error')
+    return
+  }
+  const el = document.querySelector('[data-bed-id="' + id + '"]') as HTMLElement | null
+  if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' })
 }
 
 // ===== 导入导出 =====
@@ -239,10 +407,29 @@ const sortedFloors = computed<number[]>(function() {
     </div>
 
     <!-- Tab 2: 房间床位 -->
-    <div class="tab-content" v-if="activeTab === 'rooms' && store.currentBuilding">
+    <div class="tab-content" v-if="activeTab === 'rooms' && store.currentBuilding" ref="tabRoomsEl">
       <div class="toolbar-row">
         <h3>{{ store.currentBuilding.name }} — 床位图</h3>
-        <button class="btn-primary" @click="openBatchRooms">批量生成房间</button>
+        <div class="bedmap-actions">
+          <input
+            type="text"
+            class="search-input"
+            v-model="bedQuery"
+            placeholder="查学生 / 班级 / 床号（支持拼音首字母，回车定位）"
+            @keydown.enter="locateFirstHit"
+          >
+          <button class="btn-sm" v-if="bedQuery" @click="bedQuery = ''">清除</button>
+          <button class="btn-primary" @click="openBatchRooms">批量生成房间</button>
+        </div>
+      </div>
+      <div class="drag-hint">
+        <span class="drag-hint-icon">⇄</span>
+        按住学生姓名卡片拖到另一张床：空床＝移动，已有人＝对调，可跨房间 / 跨楼层；点一下仍然打开床位分配。
+        <span v-if="lastMove" class="undo-wrap">
+          {{ lastMove.label }}
+          <button class="undo-btn" @click="undoLastMove">撤销</button>
+        </span>
+        <span v-if="bedQuery" class="hit-count">匹配 {{ hitBedIds.length }} 人</span>
       </div>
       <div class="floor-container" v-if="sortedFloors.length > 0">
         <div v-for="floor in sortedFloors" :key="floor" class="floor-section">
@@ -256,13 +443,22 @@ const sortedFloors = computed<number[]>(function() {
               <div class="room-header">
                 <span class="room-no">{{ room.roomNo }}</span>
                 <span class="room-stats">{{ getRoomStats(room.id, room.bedCount).occupied }}/{{ room.bedCount }}</span>
+                <span class="room-vacant" v-if="getRoomStats(room.id, room.bedCount).vacant > 0">空 {{ getRoomStats(room.id, room.bedCount).vacant }}</span>
                 <button class="btn-tiny danger" @click="onDeleteRoom(room.id, room.roomNo)">×</button>
               </div>
               <div class="bed-grid">
                 <div
                   v-for="bed in store.getRoomBeds(room.id)" :key="bed.id"
                   class="bed-cell"
-                  :class="{ occupied: bed.studentName }"
+                  :class="{
+                    occupied: bed.studentName,
+                    dragging: dragBedId === bed.id,
+                    'drop-target': overBedId === bed.id && dragBedId !== bed.id,
+                    hit: isHit(bed),
+                    dim: bedQuery && !isHit(bed)
+                  }"
+                  :data-bed-id="bed.id"
+                  @pointerdown="onBedPointerDown($event, bed)"
                   @click="openBedAssign(bed)"
                 >
                   <span class="bed-no">{{ bed.bedNo }}</span>
@@ -321,6 +517,9 @@ const sortedFloors = computed<number[]>(function() {
       <h3>请先选择楼栋</h3>
       <button class="btn-primary" @click="activeTab = 'buildings'">去选择楼栋</button>
     </div>
+
+    <!-- 拖拽跟随标签 -->
+    <div v-if="ghost" class="drag-ghost" :style="{ left: ghost.x + 'px', top: ghost.y + 'px' }">{{ ghost.name }}</div>
 
     <!-- 对话框 -->
     <BuildingDialog
@@ -393,12 +592,27 @@ const sortedFloors = computed<number[]>(function() {
 .room-no { font-weight: 600; font-size: 14px; }
 .room-stats { font-size: 11px; color: var(--gray-500); margin-left: auto; }
 .bed-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(70px, 1fr)); gap: 4px; padding: 6px; }
-.bed-cell { padding: 6px 4px; border-radius: 4px; cursor: pointer; text-align: center; border: 1px solid var(--gray-200); transition: all 0.1s; }
+.bed-cell { padding: 6px 4px; border-radius: 4px; cursor: pointer; text-align: center; border: 1px solid var(--gray-200); transition: all 0.1s; user-select: none; }
 .bed-cell:hover { border-color: var(--primary); }
-.bed-cell.occupied { background: var(--primary-light); border-color: var(--primary); }
+.bed-cell.occupied { background: var(--primary-light); border-color: var(--primary); cursor: grab; }
+.bed-cell.dragging { opacity: 0.35; cursor: grabbing; }
+.bed-cell.drop-target { border-color: var(--primary-dark); border-style: dashed; box-shadow: 0 0 0 2px var(--primary); background: var(--bg-card); }
+.bed-cell.hit { outline: 2px solid var(--warning, #d97706); outline-offset: 1px; }
+.bed-cell.dim { opacity: 0.3; }
 .bed-no { font-size: 11px; color: var(--gray-400); display: block; }
 .bed-name { font-size: 12px; font-weight: 600; color: var(--primary-dark); display: block; }
 .bed-empty { font-size: 11px; color: var(--gray-300); }
+
+.bedmap-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.bedmap-actions .search-input { min-width: 260px; }
+.drag-hint { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--gray-500); background: var(--bg-card); border: 1px dashed var(--gray-200); border-radius: 6px; padding: 7px 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.drag-hint-icon { color: var(--primary); font-weight: 700; }
+.hit-count { margin-left: auto; color: var(--warning, #d97706); font-variant-numeric: tabular-nums; }
+.undo-wrap { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; color: var(--gray-600); }
+.undo-btn { border: 1px solid var(--primary); background: var(--bg-card); color: var(--primary); border-radius: 4px; font-size: 12px; padding: 1px 8px; cursor: pointer; }
+.undo-btn:hover { background: var(--primary-light); }
+.room-vacant { font-size: 11px; color: var(--gray-400); }
+.drag-ghost { position: fixed; z-index: 2000; transform: translate(-50%, -140%); background: var(--primary); color: #fff; font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 12px; box-shadow: 0 6px 16px rgba(0,0,0,0.25); pointer-events: none; white-space: nowrap; }
 
 .table-wrap { flex: 1; overflow: auto; background: var(--bg-card); border-radius: 8px; border: 1px solid var(--gray-200); }
 .data-table { width: 100%; border-collapse: collapse; font-size: 13px; }

@@ -188,12 +188,70 @@ export const useDormStore = defineStore('dorm', function() {
   function assignStudent(bedId: string, name: string, idNo: string, className: string, date: string) {
     const bed = beds.value.find(function(b) { return b.id === bedId })
     if (!bed) return
+    // 同一学生不允许同时占两个床位：先从其他床位挪走
+    clearStudentFromOtherBeds(bedId, idNo, name)
     bed.studentName = name
     bed.idNumber = idNo
     bed.classNo = className
     bed.checkInDate = date
     triggerAutoSave()
   }
+
+  /** 把某学生从除 keepBedId 之外的床位清空（学籍号优先，其次同名） */
+  function clearStudentFromOtherBeds(keepBedId: string, idNo: string, name: string) {
+    if (!idNo && !name) return
+    for (const b of beds.value) {
+      if (b.id === keepBedId || !b.studentName) continue
+      const sameId = idNo && b.idNumber === idNo
+      const sameName = !idNo && name && b.studentName === name
+      if (sameId || sameName) {
+        b.studentName = ''
+        b.idNumber = ''
+        b.classNo = ''
+        b.checkInDate = ''
+      }
+    }
+  }
+
+  /** 该学生当前所在的床位（不在宿舍返回 null） */
+  function findStudentBed(idNo: string, name: string): DormBed | null {
+    if (idNo) {
+      const hit = beds.value.find(function(b) { return b.studentName && b.idNumber === idNo })
+      if (hit) return hit
+    }
+    if (name) {
+      const hit = beds.value.find(function(b) { return b.studentName === name })
+      if (hit) return hit
+    }
+    return null
+  }
+
+  /**
+   * 拖拽换床：目标为空 → 移动；目标有人 → 两人对调。
+   * 返回 'move' / 'swap' / 'none'，方便页面给出对应提示。
+   */
+  function moveOrSwapBeds(fromId: string, toId: string): 'move' | 'swap' | 'none' {
+    if (!fromId || !toId || fromId === toId) return 'none'
+    const from = beds.value.find(function(b) { return b.id === fromId })
+    const to = beds.value.find(function(b) { return b.id === toId })
+    if (!from || !to || !from.studentName) return 'none'
+    const swapped = !!to.studentName
+    const carried = {
+      studentName: from.studentName, idNumber: from.idNumber,
+      classNo: from.classNo, checkInDate: from.checkInDate
+    }
+    from.studentName = to.studentName
+    from.idNumber = to.idNumber
+    from.classNo = to.classNo
+    from.checkInDate = to.checkInDate
+    to.studentName = carried.studentName
+    to.idNumber = carried.idNumber
+    to.classNo = carried.classNo
+    to.checkInDate = carried.checkInDate
+    triggerAutoSave()
+    return swapped ? 'swap' : 'move'
+  }
+
 
   function unassignStudent(bedId: string) {
     const bed = beds.value.find(function(b) { return b.id === bedId })
@@ -251,6 +309,7 @@ export const useDormStore = defineStore('dorm', function() {
     addBuilding, updateBuilding, deleteBuilding,
     addRoom, batchAddRooms, updateRoom, deleteRoom,
     getRoomBeds, assignStudent, unassignStudent, setBeds, setAllData,
+    clearStudentFromOtherBeds, findStudentBed, moveOrSwapBeds,
     startAutoSave, stopAutoSave, triggerAutoSave
   }
 })
