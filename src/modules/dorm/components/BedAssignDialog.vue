@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { ref, watch, computed, nextTick } from 'vue'
+import { ref, watch, computed } from 'vue'
 import { useStudentStore } from '../../../shared/store/useStudentStore'
 import { useDormStore } from '../store/useDormStore'
+import StudentPicker from '../../../shared/components/common/StudentPicker.vue'
 import type { DormBed } from '../../../shared/types/common'
 import type { Student } from '../../../shared/types/student'
 import { toLocalDateString } from '../../../shared/utils/formatHelper'
-import { matchQuery } from '../../../shared/utils/pinyinSearch'
 
 const props = defineProps<{
   visible: boolean
@@ -23,14 +23,6 @@ const studentStore = useStudentStore()
 const dormStore = useDormStore()
 
 const form = ref({ studentName: '', idNumber: '', classNo: '', checkInDate: toLocalDateString() })
-/** 下拉是否展开 */
-const open = ref(false)
-/** 用户正在输入的关键词（只取输入行为，不拿已有姓名当筛选词） */
-const typed = ref('')
-/** 键盘高亮项 */
-const activeIdx = ref(0)
-const inputEl = ref<HTMLInputElement>()
-const listEl = ref<HTMLUListElement>()
 
 watch(function () { return props.visible }, function (v) {
   if (v && props.bed) {
@@ -40,13 +32,7 @@ watch(function () { return props.visible }, function (v) {
       classNo: props.bed.classNo,
       checkInDate: props.bed.checkInDate || toLocalDateString()
     }
-    open.value = false
-    typed.value = ''
-    activeIdx.value = 0
     studentStore.init()
-  } else if (!v) {
-    open.value = false
-    typed.value = ''
   }
 }, { immediate: true })
 
@@ -67,136 +53,35 @@ function bedLocation(b: DormBed): string {
   return (bld ? bld.name + ' ' : '') + (room ? room.roomNo + '房' : '') + b.bedNo + '床'
 }
 
-function locatedAt(s: Student): string {
+/** 候选只保留本楼性别（未填性别的学生一律保留，避免漏人） */
+function genderFilter(s: Student): boolean {
+  if (!props.buildingGender || !s.gender) return true
+  return s.gender === props.buildingGender
+}
+
+/** 右侧标签：已在其他床位的学生提示所在位置 */
+function bedTag(s: Student): string {
   const b = elsewhere.value.get(s.idNumber || 'name:' + s.name)
   return b ? bedLocation(b) : ''
 }
-
-const matchedStudents = computed(function () {
-  const q = typed.value.trim().toLowerCase()
-  let list = studentStore.students.filter(function (s) {
-    if (props.buildingGender && s.gender && s.gender !== props.buildingGender) return false
-    return true
-  })
-  if (q) {
-    list = list.filter(function (s) {
-      // 支持拼音首字母：如 "abdl" 匹配 "阿不都拉"
-      return matchQuery(q, s.name, s.idNumber, s.classNo)
-    })
-  }
-  // 已在其他床位的学生排在后面，避免误选
-  const sorted = list.slice().sort(function (a, b) {
-    const la = locatedAt(a) ? 1 : 0
-    const lb = locatedAt(b) ? 1 : 0
-    return la - lb
-  })
-  return sorted.slice(0, 80)
-})
-
-/** 输入框下方提示 */
-const hintText = computed(function () {
-  if (!open.value) return ''
-  const q = typed.value.trim()
-  if (!q) return ''
-  const exact = studentStore.students.some(function (s) { return s.name === q })
-  if (exact) return ''
-  if (matchedStudents.value.length === 0) return '名单里没有「' + q + '」，保存时按手填姓名记录'
-  return ''
-})
 
 const assignedHint = computed(function () {
   if (!form.value.idNumber) return ''
   const s = studentStore.students.find(function (x) { return x.idNumber === form.value.idNumber })
   if (!s) return ''
-  const loc = locatedAt(s)
-  return loc ? '该生现住 ' + loc + '，保存后将自动从原床位移出' : ''
+  const b = elsewhere.value.get(s.idNumber || 'name:' + s.name)
+  return b ? '该生现住 ' + bedLocation(b) + '，保存后将自动从原床位移出' : ''
 })
 
-function onFocus() {
-  open.value = true
-  typed.value = ''
-  activeIdx.value = 0
-}
-
-function onInput() {
-  typed.value = form.value.studentName
-  open.value = true
-  activeIdx.value = 0
-  // 手动改名后，旧的学籍号/班级不再可信
-  const hit = studentStore.students.find(function (s) { return s.name === form.value.studentName })
-  if (hit) {
-    form.value.idNumber = hit.idNumber || ''
-    form.value.classNo = hit.classNo || ''
-  }
-}
-
-function onBlur() {
-  // 延迟关闭，留出点击选项的时间（选项用 mousedown.prevent 已提前处理）
-  window.setTimeout(function () {
-    open.value = false
-    typed.value = ''
-    autoFillByName()
-  }, 120)
-}
-
-function autoFillByName() {
-  const name = form.value.studentName.trim()
-  if (!name) return
-  const hits = studentStore.students.filter(function (s) { return s.name === name })
-  if (hits.length === 1) {
-    form.value.idNumber = hits[0].idNumber || ''
-    form.value.classNo = hits[0].classNo || ''
-  }
-}
-
-function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape') {
-    if (open.value) { open.value = false; typed.value = '' } else { emit('close') }
-    return
-  }
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    e.preventDefault()
-    if (!open.value) { open.value = true; return }
-    const total = matchedStudents.value.length
-    if (!total) return
-    const delta = e.key === 'ArrowDown' ? 1 : -1
-    activeIdx.value = (activeIdx.value + delta + total) % total
-    scrollActiveIntoView()
-    return
-  }
-  if (e.key === 'Enter') {
-    if (open.value && matchedStudents.value.length) {
-      e.preventDefault()
-      pickStudent(matchedStudents.value[Math.min(activeIdx.value, matchedStudents.value.length - 1)])
-    }
-  }
-}
-
-function scrollActiveIntoView() {
-  nextTick(function () {
-    const root = listEl.value
-    if (!root) return
-    const el = root.querySelector('.combo-item.active') as HTMLElement | null
-    if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' })
-  })
-}
-
-function pickStudent(s: Student) {
-  form.value.studentName = s.name
-  form.value.idNumber = s.idNumber || ''
+function onPickStudent(s: Student) {
   form.value.classNo = s.classNo || ''
   form.value.checkInDate = form.value.checkInDate || toLocalDateString()
-  open.value = false
-  typed.value = ''
 }
 
-function clearName() {
-  form.value.studentName = ''
+/** 手填名单外姓名：清掉可能残留的学籍号/班级 */
+function onManualName() {
   form.value.idNumber = ''
   form.value.classNo = ''
-  typed.value = ''
-  open.value = true
-  inputEl.value?.focus()
 }
 
 function onSave() {
@@ -219,42 +104,20 @@ function onSave() {
 
         <div class="form-row">
           <label>学生姓名</label>
-          <div class="combo" :class="{ open }">
-            <input
-              ref="inputEl"
-              class="combo-input"
-              type="text"
-              v-model="form.studentName"
-              autocomplete="off"
-              placeholder="点击选择，或输入姓名 / 拼音首字母筛选"
-              @focus="onFocus"
-              @input="onInput"
-              @keydown="onKeydown"
-              @blur="onBlur"
-            >
-            <button v-if="form.studentName" type="button" class="combo-clear" title="清空姓名" @mousedown.prevent @click="clearName">×</button>
-            <span class="combo-arrow">▾</span>
-
-            <ul class="combo-list" v-if="open" ref="listEl">
-              <li
-                v-for="(s, i) in matchedStudents"
-                :key="s.idNumber || s.name"
-                class="combo-item"
-                :class="{ active: i === activeIdx }"
-                @mousedown.prevent="pickStudent(s)"
-                @mousemove="activeIdx = i"
-              >
-                <span class="ci-name">{{ s.name }}</span>
-                <span class="ci-meta">{{ s.gender }}<template v-if="s.classNo"> · {{ s.classNo }}</template></span>
-                <span class="ci-tag" v-if="locatedAt(s)">{{ locatedAt(s) }}</span>
-              </li>
-              <li class="combo-empty" v-if="matchedStudents.length === 0">没有匹配的学生</li>
-              <li class="combo-foot" v-if="matchedStudents.length > 0">共 {{ matchedStudents.length }} 人 · ↑↓ 选择 · Enter 确认</li>
-            </ul>
-          </div>
-          <p class="combo-hint" v-if="hintText">{{ hintText }}</p>
+          <StudentPicker
+            v-model:id-number="form.idNumber"
+            v-model:name="form.studentName"
+            :filter="genderFilter"
+            :tag="bedTag"
+            :tag-warn="function (s) { return !!bedTag(s) }"
+            allow-manual
+            aria-label="学生姓名"
+            placeholder="点击选择，或输入姓名 / 拼音首字母筛选"
+            @select="onPickStudent"
+            @manual="onManualName"
+          />
           <p class="combo-hint warn" v-if="assignedHint">{{ assignedHint }}</p>
-          <p class="combo-hint" v-else-if="!hintText && open && buildingGender">仅显示{{ buildingGender }}生</p>
+          <p class="combo-hint" v-else-if="buildingGender">仅显示{{ buildingGender }}生</p>
         </div>
 
         <div class="form-row">
@@ -292,21 +155,7 @@ function onSave() {
 .form-row input { width: 100%; padding: 8px 12px; border: 1px solid var(--gray-300); border-radius: 6px; font-size: 13px; box-sizing: border-box; font-family: inherit; }
 .bed-info { font-size: 13px; color: var(--gray-600); background: var(--gray-50); padding: 8px 12px; border-radius: 6px; }
 
-/* ===== 单框下拉选择（点击即展开，输入即筛选） ===== */
-.combo { position: relative; }
-.combo-input { padding-right: 52px; }
-.combo-input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-light); }
-.combo-arrow { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--gray-400); font-size: 11px; pointer-events: none; }
-.combo-clear { position: absolute; right: 28px; top: 50%; transform: translateY(-50%); border: none; background: none; color: var(--gray-400); font-size: 15px; line-height: 1; padding: 2px 4px; cursor: pointer; border-radius: 4px; }
-.combo-clear:hover { color: var(--danger); background: var(--gray-100); }
-.combo-list { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 4px 0; list-style: none; background: var(--bg-card); border: 1px solid var(--gray-200); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.12); max-height: 258px; overflow-y: auto; }
-.combo-item { display: flex; align-items: center; gap: 8px; padding: 7px 12px; cursor: pointer; font-size: 13px; line-height: 1.3; }
-.combo-item.active { background: var(--primary-light); }
-.ci-name { font-weight: 600; font-size: 13px; color: var(--text); }
-.ci-meta { font-size: 12px; color: var(--gray-500); }
-.ci-tag { margin-left: auto; font-size: 11px; color: var(--gray-500); background: var(--gray-100); border-radius: 10px; padding: 1px 7px; white-space: nowrap; }
-.combo-empty { padding: 14px; text-align: center; font-size: 12px; color: var(--gray-400); }
-.combo-foot { position: sticky; bottom: -4px; padding: 6px 12px; font-size: 11px; color: var(--gray-400); background: var(--bg-card); border-top: 1px solid var(--gray-100); }
+/* 选人弹层层级由公共组件 self 负责（fixed 定位），此处只管提示文案 */
 .combo-hint { margin: 6px 0 0; font-size: 12px; color: var(--gray-500); }
 .combo-hint.warn { color: var(--warning, #b45309); }
 

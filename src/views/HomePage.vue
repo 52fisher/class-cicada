@@ -89,9 +89,10 @@ const hygieneStats = computed(function() {
 // 考勤统计
 const attendanceStats = computed(function() {
   const today = toLocalDateString()
-  const abnormal = attendanceStore.dayRecords(today).length
+  // 记录里可能含“请假中手动标出勤”的覆盖记录，异常只统计非出勤
+  const abnormal = attendanceStore.dayRecords(today).filter(function(r) { return r.status !== '出勤' }).length
   const leaves = attendanceStore.leaves.length
-  const onLeaveToday = attendanceStore.leaves.filter(function(l) { return l.startDate <= today && today <= l.endDate }).length
+  const onLeaveToday = attendanceStore.activeLeaveCount(today)
   return { abnormal, leaves, onLeaveToday, records: attendanceStore.records.length }
 })
 
