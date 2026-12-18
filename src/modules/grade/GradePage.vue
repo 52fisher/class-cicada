@@ -512,9 +512,14 @@ function onAddAllStudents() {
 .tabs button.active { background: var(--primary); color: white; border-color: var(--primary); }
 .tabs button:disabled { opacity: 0.5; cursor: not-allowed; }
 
-.tab-content { flex: 1; overflow: auto; }
-.toolbar-row { display: flex; gap: 8px; margin-bottom: 12px; align-items: center; }
-.search-input { padding: 7px 12px; border: 1px solid var(--gray-300); border-radius: 6px; font-size: 14px; min-width: 200px; }
+/* 纵向布局：tab-content 只做列排列，滚动交给内部表格容器，表头 sticky 才有意义
+   （此前 tab-content 是 block + overflow:auto，table-wrap 的 flex:1 失效、高度等于内容，
+     它就成了“不滚动却创建滚动上下文”的容器，sticky 相对它定位 → 表头跟着页面滚走） */
+.tab-content { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
+.toolbar-row { display: flex; gap: 8px; margin-bottom: 12px; align-items: center; flex-wrap: wrap; }
+/* 窄屏（≤430px）时不再把按钮挤成竖排文字，也不再把“导出成绩”裁到屏幕外 */
+.toolbar-row .btn-sm, .toolbar-row .btn-primary { flex: 0 0 auto; white-space: nowrap; }
+.search-input { padding: 7px 12px; border: 1px solid var(--gray-300); border-radius: 6px; font-size: 14px; min-width: 200px; flex: 1 1 220px; }
 
 .btn-primary { padding: 7px 16px; background: #3b82f6; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; }
 .btn-primary:hover { background: var(--primary-dark); }
@@ -540,7 +545,7 @@ function onAddAllStudents() {
 .exam-meta .sep { margin: 0 6px; }
 .exam-actions { display: flex; gap: 6px; }
 
-.table-wrap { flex: 1; overflow: auto; background: var(--bg-card); border-radius: 8px; border: 1px solid var(--gray-200); }
+.table-wrap { flex: 1; min-height: 0; overflow: auto; background: var(--bg-card); border-radius: 8px; border: 1px solid var(--gray-200); }
 .data-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
 thead th {
   background: var(--gray-50); padding: 8px; text-align: center; font-weight: 600;

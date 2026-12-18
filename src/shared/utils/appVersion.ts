@@ -18,7 +18,7 @@ export const APP_SLOGAN = '班知了，一知就了。'
 export const APP_SLOGAN_WARM = '知每个孩子，了每份不同。'
 
 /** 当前应用版本号（与 package.json version 同步维护） */
-export const APP_VERSION = '1.9.8'
+export const APP_VERSION = '1.9.9'
 
 /**
  * 数据结构版本（当前数据层为 v4 英文 key 模型，见 shared/utils/migrate.ts）：
@@ -37,6 +37,14 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '1.9.9',
+    date: '2026-12-18',
+    notes: [
+      '修复：成绩录入页上下滚动时表头不再跟着滚走——此前滚动发生在外层标签容器上，表头 sticky 相对一个「自己不滚动的容器」定位，等于失效；现在纵向滚动交给表格本身，表头（连同序号/姓名冻结列、排序箭头、📌 冻结标记）始终贴在表格顶部，工具栏与统计条也一直可见',
+      '改进：窄屏（手机/平板竖屏）下成绩录入页的工具栏会正常换行，按钮不再被挤成竖排文字，「导出成绩」也不会被裁到屏幕外'
+    ]
+  },
   {
     version: '1.9.8',
     date: '2026-12-17',
