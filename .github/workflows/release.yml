@@ -179,15 +179,37 @@ jobs:
           echo "SIGNED=1" >> "$GITHUB_ENV"
           echo "签名配置已写入"
 
+      - name: 缓存 Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
       - name: 构建 APK
         working-directory: android
+        env:
+          JAVA_OPTS: -Xmx3g
+          GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx3g
         run: |
           chmod +x gradlew
-          if [ "${SIGNED:-}" = "1" ]; then
-            ./gradlew assembleRelease --no-daemon --stacktrace
-          else
-            ./gradlew assembleDebug --no-daemon --stacktrace
-          fi
+          TASK=assembleDebug
+          if [ "${SIGNED:-}" = "1" ]; then TASK=assembleRelease; fi
+          echo "== gradle 预检（顺带把发行版下好，失败点更清楚）=="
+          ./gradlew --version
+          for i in 1 2 3; do
+            echo "== 第 $i 次构建：$TASK =="
+            if ./gradlew "$TASK" --no-daemon --stacktrace; then
+              echo "构建成功（第 $i 次）"
+              exit 0
+            fi
+            if [ "$i" -lt 3 ]; then echo "第 $i 次失败，30 秒后重试"; sleep 30; fi
+          done
+          echo "::error::gradle 连续 3 次构建失败，请查看上方堆栈"
+          exit 1
 
       - name: 收集 APK
         run: |
