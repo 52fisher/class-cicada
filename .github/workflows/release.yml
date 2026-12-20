@@ -261,15 +261,25 @@ jobs:
         run: ls -lh artifacts
 
       - name: 发布
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.TAG }}
-          name: 班知了 ${{ env.TAG }}
-          body_path: release-notes.md
-          draft: false
-          prerelease: ${{ contains(env.TAG, '-') }}
-          fail_on_unmatched_files: true
-          files: |
-            artifacts/*.exe
-            artifacts/*.apk
-            artifacts/*.zip
+        # 用 runner 自带的 gh：出错时给出 403/404 的真实原因，
+        # 也避免 action-gh-release 在中文文件名上走到 update-a-release-asset 报 Not Found
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          PRERELEASE=""
+          case "$TAG" in *-*) PRERELEASE="--prerelease" ;; esac
+          FILES=$(ls artifacts/*.exe artifacts/*.apk artifacts/*.zip)
+          echo "将发布的文件："
+          echo "$FILES"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release 已存在，覆盖上传资产"
+            gh release upload "$TAG" $FILES --clobber
+            gh release edit "$TAG" --title "班知了 $TAG" --notes-file release-notes.md $PRERELEASE
+          else
+            gh release create "$TAG" $FILES \
+              --title "班知了 $TAG" \
+              --notes-file release-notes.md \
+              --verify-tag $PRERELEASE
+          fi
+          echo "== 发布结果 =="
+          gh release view "$TAG" --json url,isPrerelease,assets --jq '"URL: " + .url + "\n预先发布: " + (.isPrerelease|tostring) + "\n资产:", (.assets[] | "  " + .name + "  " + (.size/1048576*10|round/10|tostring) + " MB")'
