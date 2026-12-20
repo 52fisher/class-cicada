@@ -100,13 +100,15 @@ git push origin v1.10.0
 
 产物清单：
 
+> GitHub 的 Release 资产名只保留英文数字（中文会被整段抹掉），所以发布出去的文件用 `ClassCicada-` 前缀；你本机 `npm run pack` 产出的仍是中文名。
+
 | 文件 | 说明 |
 | --- | --- |
-| `班知了-<版本>-便携版.exe` | Windows 免安装，双击即用（Electron portable） |
-| `班知了-<版本>-安装版.exe` | Windows 安装包（NSIS，带开始菜单与卸载） |
-| `班知了-<版本>-麒麟版.zip` | 银河麒麟 / Linux 离线包，解压后双击 `启动.sh`，监听 `127.0.0.1:8080` |
-| `班知了-<版本>-web.zip` | 纯静态站点，解压丢给 Nginx / IIS |
-| `班知了-<版本>.apk` | 安卓安装包；未配置签名时为 `-debug.apk` |
+| `ClassCicada-<版本>-portable.exe` | Windows 免安装，双击即用（Electron portable） |
+| `ClassCicada-<版本>-setup.exe` | Windows 安装包（NSIS，带开始菜单与卸载） |
+| `ClassCicada-<版本>-kylin-linux-x64.zip` | 银河麒麟 / Linux 离线包，解压后双击 `启动.sh`，监听 `127.0.0.1:8080` |
+| `ClassCicada-<版本>-web.zip` | 纯静态站点，解压丢给 Nginx / IIS |
+| `ClassCicada-<版本>-android.apk` | 安卓安装包；未配置签名时为 `-android-debug.apk` |
 
 几点说明：
 

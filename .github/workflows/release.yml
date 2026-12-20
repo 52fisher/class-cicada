@@ -260,26 +260,42 @@ jobs:
       - name: 检查产物清单
         run: ls -lh artifacts
 
+      - name: 整理发布文件名（GitHub 会丢掉中文，改用 ASCII）
+        # GitHub 的 Release 资产名只保留 ASCII，中文会被整段抹掉：
+        # 班知了-1.10.0-便携版.exe / -安装版.exe 都变成 -1.10.0-.exe，同名冲突导致发布失败
+        run: |
+          VERSION="${TAG#v}"
+          mkdir -p upload
+          for f in artifacts/*; do
+            case "$f" in
+              *便携版.exe)  cp "$f" "upload/ClassCicada-$VERSION-portable.exe" ;;
+              *安装版.exe)  cp "$f" "upload/ClassCicada-$VERSION-setup.exe" ;;
+              *麒麟版.zip)  cp "$f" "upload/ClassCicada-$VERSION-kylin-linux-x64.zip" ;;
+              *-web.zip)    cp "$f" "upload/ClassCicada-$VERSION-web.zip" ;;
+              *-debug.apk)  cp "$f" "upload/ClassCicada-$VERSION-android-debug.apk" ;;
+              *.apk)        cp "$f" "upload/ClassCicada-$VERSION-android.apk" ;;
+              *) echo "忽略非发布产物：$f" ;;
+            esac
+          done
+          ls -lh upload
+
       - name: 发布
-        # 用 runner 自带的 gh：出错时给出 403/404 的真实原因，
-        # 也避免 action-gh-release 在中文文件名上走到 update-a-release-asset 报 Not Found
+        # 用 runner 自带的 gh：出错时能直接看到真实原因，也便于先清空旧资产再重传
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           PRERELEASE=""
           case "$TAG" in *-*) PRERELEASE="--prerelease" ;; esac
-          FILES=$(ls artifacts/*.exe artifacts/*.apk artifacts/*.zip)
-          echo "将发布的文件："
-          echo "$FILES"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release 已存在，覆盖上传资产"
-            gh release upload "$TAG" $FILES --clobber
-            gh release edit "$TAG" --title "班知了 $TAG" --notes-file release-notes.md $PRERELEASE
+            echo "Release 已存在，清空旧资产后重传"
+            gh release view "$TAG" --json assets --jq '.assets[].name' | while IFS= read -r n; do
+              [ -n "$n" ] && gh release delete-asset "$TAG" "$n" --yes >/dev/null
+            done
           else
-            gh release create "$TAG" $FILES \
-              --title "班知了 $TAG" \
-              --notes-file release-notes.md \
-              --verify-tag $PRERELEASE
+            gh release create "$TAG" --draft --title "班知了 $TAG" --notes-file release-notes.md --verify-tag
           fi
+          gh release upload "$TAG" upload/* --clobber
+          gh release edit "$TAG" --title "班知了 $TAG" --notes-file release-notes.md --draft=false $PRERELEASE
           echo "== 发布结果 =="
-          gh release view "$TAG" --json url,isPrerelease,assets --jq '"URL: " + .url + "\n预先发布: " + (.isPrerelease|tostring) + "\n资产:", (.assets[] | "  " + .name + "  " + (.size/1048576*10|round/10|tostring) + " MB")'
+          gh release view "$TAG" --json url,isDraft,isPrerelease,assets \
+            --jq '"URL: " + .url + "\n草稿: " + (.isDraft|tostring) + "\n资产:", (.assets[] | "  " + .name + "  " + (((.size/1048576*10|round)/10)|tostring) + " MB")'
