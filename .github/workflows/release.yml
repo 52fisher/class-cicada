@@ -302,22 +302,27 @@ jobs:
           ls -lh upload
 
       - name: 发布
-        # 用 runner 自带的 gh：出错时能直接看到真实原因，也便于先清空旧资产再重传
+        # 用 runner 自带的 gh。先删同名 Release（保留 git tag）再新建，
+        # 避免草稿/旧脏资产残留导致上传冲突；每条失败都写成 ::error:: 注解，方便定位
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           PRERELEASE=""
           case "$TAG" in *-*) PRERELEASE="--prerelease" ;; esac
+          echo "TAG=$TAG  PRERELEASE=$PRERELEASE"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release 已存在，清空旧资产后重传"
-            gh release view "$TAG" --json assets --jq '.assets[].name' | while IFS= read -r n; do
-              [ -n "$n" ] && gh release delete-asset "$TAG" "$n" --yes >/dev/null
-            done
-          else
-            gh release create "$TAG" --draft --title "班知了 $TAG" --notes-file release-notes.md --verify-tag
+            echo "已存在同名 Release，删除后重建（git tag 保留）"
+            if ! out=$(gh release delete "$TAG" --yes 2>&1); then
+              echo "::error::删除旧 Release 失败：$out"; exit 1
+            fi
           fi
-          gh release upload "$TAG" upload/* --clobber
-          gh release edit "$TAG" --title "班知了 $TAG" --notes-file release-notes.md --draft=false $PRERELEASE
+          if ! out=$(gh release create "$TAG" upload/* \
+              --title "班知了 $TAG" \
+              --notes-file release-notes.md \
+              --verify-tag $PRERELEASE 2>&1); then
+            echo "::error::创建 Release 失败：$out"; exit 1
+          fi
+          echo "$out"
           echo "== 发布结果 =="
           gh release view "$TAG" --json url,isDraft,isPrerelease,assets \
             --jq '"URL: " + .url + "\n草稿: " + (.isDraft|tostring) + "\n资产:", (.assets[] | "  " + .name + "  " + (((.size/1048576*10|round)/10)|tostring) + " MB")'
