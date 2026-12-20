@@ -109,6 +109,13 @@ set "DESKTOP_OUT=%CD%\build-out\desktop"
 if exist "%DESKTOP_OUT%" rd /s /q "%DESKTOP_OUT%" >nul 2>nul
 if exist "%DESKTOP_OUT%" set "DESKTOP_OUT=%CD%\build-out\desktop-%RANDOM%"
 if not exist "%DESKTOP_OUT%" mkdir "%DESKTOP_OUT%"
+rem electron 44 起没有 postinstall，首次装依赖后 node_modules\electron\dist 是空的，
+rem 而 build.electronDist 指的就是它；先补下运行时，否则 electron-builder 直接报路径不存在
+node "%~dp0ensure-electron.mjs"
+if errorlevel 1 (
+  echo [pack.cmd] electron runtime missing, log: "%LOGDIR%\desktop.log"
+  exit /b 1
+)
 node "%~dp0pack-log.mjs" "%LOGDIR%\desktop.log" npx electron-builder --win --config.directories.output="%DESKTOP_OUT%"
 if errorlevel 1 (
   echo [pack.cmd] desktop packaging FAILED, log: "%LOGDIR%\desktop.log"
