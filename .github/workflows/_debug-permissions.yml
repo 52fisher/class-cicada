@@ -31,3 +31,20 @@ jobs:
           echo "草稿创建成功"
           gh release delete ci-probe-dbg --yes || true
           echo "已清理"
+
+      - name: 查看 v1.10.0 的 Release 现状
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "--- 全部 Release（含草稿）---"
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" \
+            --jq '.[] | "\(.tag_name)  draft=\(.draft)  pre=\(.prerelease)  assets=\(.assets|length)"' \
+            | while IFS= read -r line; do echo "::warning::release: $line"; done
+          echo "--- gh release view v1.10.0 ---"
+          if out=$(gh release view v1.10.0 --json isDraft,url,assets 2>&1); then
+            echo "::warning::view ok: $out"
+          else
+            echo "::error::view failed: $out"
+          fi
+          echo "--- 标签是否存在 ---"
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.10.0" --jq '.ref + " " + .object.sha' || echo "::error::标签不存在"
