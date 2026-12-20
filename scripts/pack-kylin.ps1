@@ -46,7 +46,17 @@ if (-not (Test-Path (Join-Path $nodeDir 'bin\node'))) {
   if (Test-Path $nodeDir) { Remove-Item -LiteralPath $nodeDir -Recurse -Force }
   New-Item -ItemType Directory -Force (Join-Path $nodeDir 'bin') | Out-Null
   $sevenZip = Join-Path $root 'build-tools\7zip\bin\7za.exe'
-  if (-not (Test-Path $sevenZip)) { Fail '缺少 build-tools\7zip\bin\7za.exe，无法解压 Node 包' }
+  if (-not (Test-Path $sevenZip)) {
+    # 本机工具链没带 7za 时退回系统安装的 7-Zip（CI 的 windows runner 即此情况）
+    $candidates = New-Object System.Collections.Generic.List[string]
+    $onPath = Get-Command '7z.exe', '7za.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($onPath) { $candidates.Add($onPath.Source) }
+    foreach ($p in @("$env:ProgramFiles\7-Zip\7z.exe", "${env:ProgramFiles(x86)}\7-Zip\7z.exe", 'C:\Program Files\7-Zip\7z.exe')) {
+      if ($p -and (Test-Path -LiteralPath $p)) { $candidates.Add($p) }
+    }
+    $sevenZip = $candidates | Select-Object -First 1
+  }
+  if (-not $sevenZip) { Fail '未找到 7-Zip：请放 build-tools\7zip\bin\7za.exe，或安装 7-Zip / 把 7z 加入 PATH' }
   # xz -> tar，再只提取 node 二进制与许可证。
   # 不用 tar 全量解压：Linux 包里的 npm/npx/corepack 是符号链接，Windows 普通权限无法创建，
   # 会造成 tar 非零退出；这些文件本打包也不需要。

@@ -1,0 +1,261 @@
+name: Release
+
+# 打一个 v* 标签（如 v1.10.0）即自动打包并发布到 GitHub Release：
+#   windows-latest → 便携版 exe + 安装版 exe + 麒麟版 zip + 纯静态 web zip
+#   ubuntu-latest  → Android APK（配了签名密钥则签 release，否则出 debug 包）
+# 也可以在 Actions 页面手动 Run workflow（默认按 package.json 版本发 v<version>）。
+#
+# 需要提前在仓库 Settings → Secrets and variables → Actions 里配置（可选，不配就出 debug 包）：
+#   ANDROID_KEYSTORE_BASE64    安卓签名库 csms-release.jks 的 base64（PowerShell: [Convert]::ToBase64String([IO.File]::ReadAllBytes('...jks'))）
+#   ANDROID_KEYSTORE_PASSWORD  签名库口令
+#   ANDROID_KEY_ALIAS          密钥别名
+#   ANDROID_KEY_PASSWORD       密钥口令
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布的标签（留空则用 v + package.json 版本）'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # ---------------------------------------------------------------- Windows
+  windows:
+    name: Windows 桌面端 + 麒麟版
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 校验版本号
+        env:
+          # 只有 ref 是标签时才把标签名交给脚本比对，分支推送传空值
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: node scripts/check-version.mjs
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 类型检查 + 生产构建
+        run: npm run build
+
+      - name: 打包桌面端（便携版 + 安装版）
+        run: npx electron-builder --win --publish never
+        env:
+          # 没配代码签名证书时别让 electron-builder 去找
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: 打包麒麟版（Linux 离线包）
+        shell: pwsh
+        run: ./scripts/pack-kylin.ps1
+
+      - name: 打包纯静态 web 包
+        shell: pwsh
+        run: |
+          $ver = (Get-Content package.json -Raw -Encoding utf8 | ConvertFrom-Json).version
+          $out = "release/班知了-$ver-web.zip"
+          if (Test-Path $out) { Remove-Item $out -Force }
+          Compress-Archive -Path dist/* -DestinationPath $out -CompressionLevel Optimal
+          Get-Item $out | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}}
+
+      - name: 列出产物
+        shell: pwsh
+        run: Get-ChildItem release -File | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}} | Format-Table -AutoSize
+
+      - name: 上传桌面端产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-desktop
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            release/*便携版.exe
+            release/*安装版.exe
+            release/*.blockmap
+
+      - name: 上传麒麟版
+        uses: actions/upload-artifact@v4
+        with:
+          name: kylin-linux
+          if-no-files-found: error
+          retention-days: 14
+          path: release/*麒麟版.zip
+
+      - name: 上传静态包
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          if-no-files-found: error
+          retention-days: 14
+          path: release/*-web.zip
+
+  # ---------------------------------------------------------------- Android
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 安装 JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: 安装 Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: 安装 SDK 平台与构建工具
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 类型检查 + 生产构建
+        run: npm run build
+
+      - name: 同步 web 资源到 Android 工程
+        run: npx cap sync android
+
+      - name: 写入签名配置（有密钥才写）
+        env:
+          KS_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KS_BASE64" ]; then
+            echo "未配置 ANDROID_KEYSTORE_BASE64，将构建可直接安装的 debug 包"
+            exit 0
+          fi
+          echo "$KS_BASE64" | base64 -d > android/app/csms-release.jks
+          {
+            echo "storeFile=app/csms-release.jks"
+            echo "storePassword=$KS_PASS"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASS"
+          } > android/keystore.properties
+          echo "SIGNED=1" >> "$GITHUB_ENV"
+          echo "签名配置已写入"
+
+      - name: 构建 APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          if [ "${SIGNED:-}" = "1" ]; then
+            ./gradlew assembleRelease --no-daemon --stacktrace
+          else
+            ./gradlew assembleDebug --no-daemon --stacktrace
+          fi
+
+      - name: 收集 APK
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          mkdir -p release/android
+          if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
+            SRC=android/app/build/outputs/apk/release/app-release.apk
+            OUT="release/android/班知了-${VERSION}.apk"
+          else
+            SRC=android/app/build/outputs/apk/debug/app-debug.apk
+            OUT="release/android/班知了-${VERSION}-debug.apk"
+          fi
+          cp "$SRC" "$OUT"
+          ls -lh "$OUT"
+          # 用 aapt2 打印包名/版本，便于在日志里核对
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -1)
+          "$AAPT" dump badging "$OUT" | head -3 || true
+
+      - name: 上传 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          if-no-files-found: error
+          retention-days: 14
+          path: release/android/*.apk
+
+  # ---------------------------------------------------------------- Release
+  release:
+    name: 发布 GitHub Release
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 计算发布标签
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [ "$REF_TYPE" = "tag" ]; then
+            TAG="$REF_NAME"
+          else
+            TAG="v$(node -p "require('./package.json').version")"
+          fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "发布标签：$TAG"
+
+      - name: 校验标签与版本一致
+        run: node scripts/check-version.mjs
+
+      - name: 生成发布说明
+        run: node scripts/release-notes.mjs --out release-notes.md
+
+      - name: 下载全部产物
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: 检查产物清单
+        run: ls -lh artifacts
+
+      - name: 发布
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: 班知了 ${{ env.TAG }}
+          body_path: release-notes.md
+          draft: false
+          prerelease: ${{ contains(env.TAG, '-') }}
+          fail_on_unmatched_files: true
+          files: |
+            artifacts/*.exe
+            artifacts/*.apk
+            artifacts/*.zip

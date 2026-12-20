@@ -1,0 +1,46 @@
+name: CI
+
+# 每次推到 main 或提 PR 都跑一遍：类型检查 + 生产构建 + 三个纯逻辑测试。
+# 目的是在打包之前拦住「能编译但逻辑坏了」的改动，不产出任何安装包。
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    name: 构建与测试
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 类型检查 + 生产构建
+        run: npm run build
+
+      - name: 社团分配算法
+        run: npm run test:alloc
+
+      - name: 名单导入
+        run: npm run test:roster
+
+      - name: 报表字段与名单匹配
+        run: npm run test:report
+
+      - name: 版本号一致性
+        run: node scripts/check-version.mjs

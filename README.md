@@ -56,7 +56,7 @@
 需要 Node.js 20 或更高版本，浏览器用 Chrome / Edge 100 以上（打印、导出 PDF 依赖它们的排版能力）。
 
 ```bash
-git clone <仓库地址>
+git clone https://github.com/52fisher/class-cicada.git
 cd class-cicada
 npm install
 npm run dev      # 打开 http://localhost:5173
@@ -80,6 +80,42 @@ npm run build    # 产物在 dist/，纯静态，可直接丢到任意 Web 服�
 | 安卓 APK | 手机查名单、拍社保卡 | `npm run pack:android`（需要 JDK 21 + Android SDK） |
 
 自托管版的数据落在挂载卷的 `/data` 里（`state.json` + 照片），换容器不丢；不配置服务器地址时，应用完全离线，浏览器本地存储就是唯一数据源。
+
+## 自动打包发布（GitHub Actions）
+
+不想在本机装一堆打包环境，可以把打包交给 GitHub。仓库里已经配好了两条流水线：
+
+| 流水线 | 触发条件 | 做什么 |
+| --- | --- | --- |
+| `CI`（`.github/workflows/ci.yml`） | 推送 `main`、提交 PR、手动运行 | Node 22 + `npm ci` → 类型检查与构建 → 三个逻辑测试（连队/花名册/报表）→ 校验 `package.json`、`appVersion.ts`、`server.mjs` 三处版本号一致 |
+| `Release`（`.github/workflows/release.yml`） | 推送 `v*` 标签、手动运行（可填标签名） | 打出全平台产物并创建 GitHub Release，自动附发布说明 |
+
+打一个标签就能发版：
+
+```bash
+# 先把版本号改成一致（下面 4 处），再提交
+git tag v1.10.0
+git push origin v1.10.0
+```
+
+产物清单：
+
+| 文件 | 说明 |
+| --- | --- |
+| `班知了-<版本>-便携版.exe` | Windows 免安装，双击即用（Electron portable） |
+| `班知了-<版本>-安装版.exe` | Windows 安装包（NSIS，带开始菜单与卸载） |
+| `班知了-<版本>-麒麟版.zip` | 银河麒麟 / Linux 离线包，解压后双击 `启动.sh`，监听 `127.0.0.1:8080` |
+| `班知了-<版本>-web.zip` | 纯静态站点，解压丢给 Nginx / IIS |
+| `班知了-<版本>.apk` | 安卓安装包；未配置签名时为 `-debug.apk` |
+
+几点说明：
+
+- **版本号四处同步**：`package.json`、`src/shared/utils/appVersion.ts` 的 `APP_VERSION`、`server.mjs` 的 `SERVER_VERSION`、README 的「版本」小节。标签必须等于 `v` + 版本号，否则 Release 会在第一步就失败拦下来。
+- **安卓签名（可选）**：在仓库 Settings → Secrets and variables → Actions 里加 `ANDROID_KEYSTORE_BASE64`（keystore 的 base64）、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 四项，就会构建已签名的 release 包；不配则打 debug 包（能装能测，但签名不同，不能覆盖升级正式版）。
+- **发布说明**：由 `scripts/release-notes.mjs` 从 `appVersion.ts` 的 `CHANGELOG` 自动生成，本地想看效果就 `npm run release:notes`。
+- **麒麟版在 Windows runner 上交叉打包**（只下载 Linux 版 Node 运行时拼装），不需要 Linux 机器。
+- **耗时**：Windows 任务约 8–15 分钟，安卓任务约 6–10 分钟，两个任务并行，最后合并发布。
+- 仓库 Settings → Actions → General 的 Workflow permissions 保持默认的 *Read and write permissions*，Release 才有权限上传产物。
 
 ## 数据与备份
 
@@ -155,7 +191,7 @@ npm run pack:android   # 安卓打包
 
 ## 版本
 
-当前 **v1.9.6**。完整更新记录见 `src/shared/utils/appVersion.ts` 里的 `CHANGELOG`。
+当前 **v1.10.0**。完整更新记录见 `src/shared/utils/appVersion.ts` 里的 `CHANGELOG`。
 
 ## 已知限制
 

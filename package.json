@@ -16,7 +16,8 @@
     "pack:android": "npm run build && npx cap sync android && scripts\\pack-android.cmd",
     "test:alloc": "node scripts/test-alloc.cjs",
     "test:roster": "node scripts/test-roster.cjs",
-    "test:report": "node scripts/test-report.cjs"
+    "test:report": "node scripts/test-report.cjs",
+  "release:notes": "node scripts/release-notes.mjs"
   },
   "build": {
     "appId": "com.chen.classinfo.system",

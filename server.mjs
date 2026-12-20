@@ -47,7 +47,7 @@ const HISTORY_DIR = path.join(DATA_DIR, 'history')
 const DIST_DIR = path.join(__dirname, 'dist')
 
 /** 服务端版本（与前端 src/shared/utils/appVersion.ts APP_VERSION 同步维护） */
-const SERVER_VERSION = '1.9.6'
+const SERVER_VERSION = '1.10.0'
 /** 数据结构版本（与前端 DATA_SCHEMA_VERSION 同步维护） */
 const DATA_SCHEMA_VERSION = 4
 /**
