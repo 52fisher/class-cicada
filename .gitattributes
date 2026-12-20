@@ -1,0 +1,17 @@
+# 换行统一：这几类文件在仓库里必须是 LF
+# 原因：GitHub Actions 的 ubuntu runner 用 bash 执行脚本，文件带 CRLF 会报
+#       $'\r': command not found / bash: ./gradlew: /usr/bin/env: bad interpreter
+.github/workflows/*.yml text eol=lf
+.github/workflows/*.yaml text eol=lf
+*.sh text eol=lf
+*.mjs text eol=lf
+android/gradlew text eol=lf
+
+# 二进制资源别做换行转换
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.zip binary
+*.jks binary
+*.jar binary
